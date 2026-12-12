@@ -104,7 +104,9 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
   if (robotsTags.length > 1) {
     add("ROBOTS_META_MULTIPLE", "medium", "Multiple robots meta tags found", { count: robotsTags.length }, "Review conflicting robots directives and keep one clear instruction.");
   }
-  const robotsContent = robotsTags.length === 1 ? (firstAttribute(robotsTags[0][0], "content") ?? "").toLowerCase() : "";
+  const robotsContent = robotsTags
+    .map(([tag]) => (firstAttribute(tag, "content") ?? "").toLowerCase())
+    .join(" ");
   const robotDirectives = robotsContent.split(/[\s,]+/).filter(Boolean);
   if (robotDirectives.includes("noindex") || robotDirectives.includes("none")) {
     add("ROBOTS_NOINDEX", "high", "Page instructs search engines not to index it", { directives: robotDirectives }, "Remove noindex only when this page is intended to appear in search results.");
