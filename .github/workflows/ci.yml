@@ -25,6 +25,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
+      - name: Apply D1 migrations locally
+        run: pnpm --filter @webscope/worker exec wrangler d1 migrations apply webscope-ai-ci --local --config wrangler.ci.toml
       - name: Run automated tests
         run: pnpm test
       - name: Typecheck all workspaces
