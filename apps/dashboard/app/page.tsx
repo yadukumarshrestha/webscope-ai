@@ -489,7 +489,7 @@ export default function Home() {
                           </button>
                         </div>
                       ) : (
-                        <button className="primary-small" disabled={busySiteId === site.id || selectedWorkspace?.role === "viewer"} onClick={() => void generateVerificationToken(site.id)}>
+                        <button className="primary-small" disabled={busySiteId === site.id || !["owner", "admin"].includes(selectedWorkspace?.role ?? "")} onClick={() => void generateVerificationToken(site.id)}>
                           {busySiteId === site.id ? <LoaderCircle className="spin" size={13}/> : <Plus size={13}/>} Generate DNS challenge
                         </button>
                       )}
