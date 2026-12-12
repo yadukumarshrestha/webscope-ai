@@ -73,6 +73,20 @@ pnpm --filter @webscope/worker exec wrangler d1 migrations apply webscope-ai-db 
 
 The remote database must already exist and the D1 ID placeholder in `apps/worker/wrangler.toml` must be replaced. Review migration output and take a backup before applying to a database with important records.
 
+## API endpoints
+
+All routes below require a valid Cloudflare Access identity, workspace membership and configured D1. Mutating sync/property actions also require owner/admin/analyst role.
+
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/connect` — begin OAuth.
+- `GET /api/v1/oauth/google/callback` — protected OAuth callback.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/properties` — list Google properties related to the registered hostname.
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/property` — explicitly select a related, accessible property.
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync` — fetch and store a bounded report snapshot. JSON body: `{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","dimension":"query"}`.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs` — list recent snapshot metadata.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/rows` — reload the saved report rows.
+
+The selected property must match the registered hostname: URL-prefix properties must match exactly; a domain property may cover the registered host or a subdomain. This helps prevent Search Console metrics from being attached to an unrelated website.
+
 ## Dashboard flow
 
 1. Sign into the API hostname through Cloudflare Access.
@@ -88,7 +102,7 @@ The selected property is saved to the WebScope workspace. The registered website
 - Search Console requires a Google account with permission on each property.
 - Search Analytics is not real-time and may contain delayed or partial data. Display the Google reporting date range and last-sync time; do not label it live.
 - Tokens are encrypted using AES-GCM before D1 storage. Losing the encryption key makes stored credentials unreadable; keep a protected backup outside GitHub.
-- Manual snapshots persist in D1 with start/end dates, dimension, status and row count. The API caps a snapshot at 1,000 rows, limits each site to one sync per five minutes, and stops after four sync runs in a rolling 24-hour period. Saved GSC runs older than 90 days are removed when the next sync is requested.
+- Manual snapshots persist in D1 with start/end dates, dimension, status and row count. Saved snapshots can be reloaded from the dashboard. The API caps a snapshot at 1,000 rows, limits each site to one sync per five minutes, and stops after four sync runs in a rolling 24-hour period. Saved GSC runs older than 90 days are removed when the next sync is requested.
 - This milestone does not schedule automatic or recurring GSC syncs, and it does not yet provide trend aggregations across snapshots.
 - Google OAuth consent-screen verification may be required before broad public use. During development, configure permitted test users.
 - No sitemap submission, URL inspection write action, property add/remove, CMS write, or website modification is performed.
