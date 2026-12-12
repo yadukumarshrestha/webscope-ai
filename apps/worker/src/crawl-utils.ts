@@ -118,3 +118,34 @@ export function isSameHostnamePage(siteHostname: string, candidateUrl: string): 
     return false;
   }
 }
+
+export type InternalLink = {
+  targetUrl: string;
+  anchorText: string | null;
+  nofollow: boolean;
+};
+
+export function extractInternalLinks(html: string, sourceUrl: string, siteHostname: string, maxLinks = 200): InternalLink[] {
+  if (html.length > 512 * 1024) return [];
+  let source: URL;
+  try { source = new URL(sourceUrl); } catch { return []; }
+  if (!isSameHostnamePage(siteHostname, source.toString())) return [];
+  const links = new Map<string, InternalLink>();
+  for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    const tag = "<a " + match[1] + ">";
+    const rawHref = attribute(tag, "href");
+    if (!rawHref) continue;
+    try {
+      const url = new URL(decodeXmlText(rawHref.trim()), source);
+      if (!isSameHostnamePage(siteHostname, url.toString())) continue;
+      url.hash = "";
+      const targetUrl = url.toString();
+      if (targetUrl === source.toString() || links.has(targetUrl)) continue;
+      const anchorText = decodeXmlText(match[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 200) || null;
+      const rel = (attribute(tag, "rel") ?? "").toLowerCase().split(/\s+/);
+      links.set(targetUrl, { targetUrl, anchorText, nofollow: rel.includes("nofollow") });
+      if (links.size >= Math.max(1, Math.min(500, maxLinks))) break;
+    } catch { /* malformed or unsupported href */ }
+  }
+  return [...links.values()];
+}
