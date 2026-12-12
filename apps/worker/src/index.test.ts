@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import app from "./index";
+import app, { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty } from "./index";
 
 describe("Worker API security boundary", () => {
   it("keeps the health endpoint public and minimal", async () => {
@@ -60,5 +60,27 @@ describe("Worker API security boundary", () => {
     );
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toMatchObject({ error: "unauthorized" });
+  });
+});
+
+
+describe("Search Console property matching", () => {
+  it("extracts hostnames from URL-prefix and domain properties", () => {
+    expect(getSearchConsolePropertyHostname("https://www.example.com/")).toBe("www.example.com");
+    expect(getSearchConsolePropertyHostname("sc-domain:example.com")).toBe("example.com");
+  });
+
+  it("accepts only the registered domain family", () => {
+    expect(isRelatedSearchConsoleProperty("example.com", "sc-domain:example.com")).toBe(true);
+    expect(isRelatedSearchConsoleProperty("www.example.com", "https://example.com/")).toBe(true);
+    expect(isRelatedSearchConsoleProperty("example.com", "https://blog.example.com/")).toBe(true);
+    expect(isRelatedSearchConsoleProperty("example.com", "https://example.net/")).toBe(false);
+    expect(isRelatedSearchConsoleProperty("example.com", "sc-domain:evil-example.com")).toBe(false);
+  });
+
+  it("rejects credentials, local hostnames and unrelated property forms", () => {
+    expect(getSearchConsolePropertyHostname("https://user:pass@example.com/")).toBe(null);
+    expect(getSearchConsolePropertyHostname("http://localhost/")).toBe(null);
+    expect(getSearchConsolePropertyHostname("sc-creator-profile:example.com")).toBe(null);
   });
 });
