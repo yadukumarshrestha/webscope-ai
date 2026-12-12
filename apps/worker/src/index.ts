@@ -953,6 +953,14 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
     return c.json({ error: "gsc_sync_rate_limited", message: "A Search Console sync already ran for this website in the last five minutes. Retry later." }, 429);
   }
 
+  const dailyRuns = await db.prepare(
+    `SELECT COUNT(*) AS count FROM gsc_sync_runs
+     WHERE site_id = ? AND created_at >= datetime('now', '-1 day')`
+  ).bind(siteId).first<{ count: number }>();
+  if ((dailyRuns?.count ?? 0) >= 12) {
+    return c.json({ error: "gsc_daily_quota_reached", message: "This website has reached the WebScope limit of 12 Search Console syncs in 24 hours." }, 429);
+  }
+
   const syncRunId = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO gsc_sync_runs
