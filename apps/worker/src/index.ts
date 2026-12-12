@@ -17,6 +17,7 @@ type Bindings = {
   TOKEN_ENCRYPTION_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   BROWSER_RUN_API_TOKEN?: string;
+  ENABLE_LIVE_CRAWLER?: string;
 };
 
 type AccessIdentity = {
@@ -1133,7 +1134,10 @@ type BrowserRunCrawlResult = {
 };
 
 function browserRunConfigured(env: Bindings): boolean {
-  return !!env.CLOUDFLARE_ACCOUNT_ID?.trim() && !!env.BROWSER_RUN_API_TOKEN?.trim();
+  // Live crawling is opt-in because provider quotas/pricing can change.
+  return env.ENABLE_LIVE_CRAWLER === "true" &&
+    !!env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
+    !!env.BROWSER_RUN_API_TOKEN?.trim();
 }
 
 async function browserRunRequest<T>(
@@ -1255,7 +1259,7 @@ async function saveBrowserRunResults(
 
   const issueTotal = issueStatements.length;
   const robots = Array.isArray(result.robots) ? result.robots.slice(0, 50) : [];
-  const totalUrls = Number.isFinite(result.total) ? Math.min(Number(result.total), pageLimit) : records.length;
+  const totalUrls = Number.isFinite(result.total) ? Math.max(0, Math.trunc(Number(result.total))) : records.length;
   await db.prepare(
     `UPDATE audit_runs
      SET status = 'completed', completed_at = datetime('now'), pages_crawled = ?,
@@ -1442,7 +1446,7 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId", asyn
     try {
       const poll = await browserRunRequest<BrowserRunCrawlResult>(
         c.env,
-        `crawl/${encodeURIComponent(run.provider_job_id)}?limit=1&cacheTTL=0`,
+        `crawl/${encodeURIComponent(run.provider_job_id)}?limit=1`,
         { method: "GET" }
       );
       const providerStatus = poll.result?.status ?? "running";
