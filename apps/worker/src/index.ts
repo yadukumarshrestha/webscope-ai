@@ -322,7 +322,7 @@ async function hasDnsVerificationRecord(hostname: string, token: string): Promis
   }
 }
 
-function getSearchConsolePropertyHostname(propertyUrl: string): string | null {
+export function getSearchConsolePropertyHostname(propertyUrl: string): string | null {
   try {
     if (propertyUrl.startsWith("sc-domain:")) {
       const rawDomain = propertyUrl.slice("sc-domain:".length).trim();
@@ -339,7 +339,7 @@ function getSearchConsolePropertyHostname(propertyUrl: string): string | null {
   }
 }
 
-function isRelatedSearchConsoleProperty(siteHostname: string, propertyUrl: string): boolean {
+export function isRelatedSearchConsoleProperty(siteHostname: string, propertyUrl: string): boolean {
   const propertyHostname = getSearchConsolePropertyHostname(propertyUrl);
   const site = siteHostname.toLowerCase().replace(/\\.$/, "");
   if (!propertyHostname || !site) return false;
