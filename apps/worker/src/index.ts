@@ -1442,7 +1442,7 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId", asyn
     try {
       const poll = await browserRunRequest<BrowserRunCrawlResult>(
         c.env,
-        `crawl/${encodeURIComponent(run.provider_job_id)}?limit=1`,
+        `crawl/${encodeURIComponent(run.provider_job_id)}?limit=1&cacheTTL=0`,
         { method: "GET" }
       );
       const providerStatus = poll.result?.status ?? "running";
@@ -1531,10 +1531,10 @@ function isAgentKey(value: string): value is AgentKey {
 
 function classifyKeywordIntent(keyword: string): "informational" | "navigational" | "commercial" | "transactional" | "unknown" {
   const value = keyword.toLowerCase();
-  if (/\\b(buy|price|pricing|order|book|download|subscribe|hire|purchase)\\b/.test(value)) return "transactional";
-  if (/\\b(best|top|review|compare|vs|versus|alternative|cheap)\\b/.test(value)) return "commercial";
-  if (/\\b(login|sign in|official site|website|contact|address)\\b/.test(value)) return "navigational";
-  if (/\\b(what|how|why|when|where|who|guide|meaning|tutorial|lyrics|recipe)\\b/.test(value)) return "informational";
+  if (/\b(buy|price|pricing|order|book|download|subscribe|hire|purchase)\b/.test(value)) return "transactional";
+  if (/\b(best|top|review|compare|vs|versus|alternative|cheap)\b/.test(value)) return "commercial";
+  if (/\b(login|sign in|official site|website|contact|address)\b/.test(value)) return "navigational";
+  if (/\b(what|how|why|when|where|who|guide|meaning|tutorial|lyrics|recipe)\b/.test(value)) return "informational";
   return "unknown";
 }
 
@@ -1602,7 +1602,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords", async (c) => 
   }
   if (!project) return c.json({ error: "keyword_project_unavailable", message: "The keyword project could not be created." }, 500);
 
-  const normalized = keyword.toLocaleLowerCase().replace(/\\s+/g, " ");
+  const normalized = keyword.toLocaleLowerCase().replace(/\s+/g, " ");
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO keyword_observations
@@ -1773,9 +1773,6 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations", async 
      VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`
   ).bind(id, workspaceId, siteId, typeof body?.source_type === "string" ? body.source_type.slice(0, 60) : "manual",
     category, priority, title, JSON.stringify(evidence), recommendation, identity.id).run();
-  await db.prepare(
-    "INSERT INTO approval_events (id, recommendation_id, workspace_id, actor_user_id, decision) VALUES (?, ?, ?, ?, 'submitted')"
-  ).bind(crypto.randomUUID(), id, workspaceId, identity.id).run();
   return c.json({ recommendation: { id, title, category, priority, status: "draft", recommendation } }, 201);
 });
 
