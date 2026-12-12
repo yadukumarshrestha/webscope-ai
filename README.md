@@ -22,7 +22,7 @@ WebScope AI is designed for multi-site workspaces. It combines technical SEO ana
 
 ## Local development
 
-Requirements: Node.js 20+, pnpm 9+.
+Requirements: Node.js 22.19+, pnpm 9+.
 
 ```bash
 corepack enable
