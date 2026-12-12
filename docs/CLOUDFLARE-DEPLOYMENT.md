@@ -88,7 +88,7 @@ See [Google Search Console setup](GOOGLE-SEARCH-CONSOLE.md).
 - [ ] Worker deployed to a custom API hostname.
 - [ ] Cloudflare Access application protects the API hostname and the expected identity can sign in.
 - [ ] Access JWT assertion is verified by the Worker.
-- [ ] D1 migrations 0001–0004 are applied remotely and checked.
+- [ ] D1 migrations 0001–0008 are applied remotely and checked.
 - [ ] Workspace create/list and cross-tenant denial tested with two separate identities.
 - [ ] Site registration and DNS TXT verification tested on a domain you control.
 - [ ] Google OAuth consent, callback, property selection and Search Analytics read tested end-to-end.
