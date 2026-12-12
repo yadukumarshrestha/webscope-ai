@@ -1,66 +1,67 @@
 # Roadmap
 
-## Phase 1 — Foundation
-- [x] Monorepo: Next.js dashboard, Cloudflare Worker API, shared core package.
-- [x] Initial D1 multi-workspace/site schema.
-- [x] Read-only product boundary and security baseline.
-- [x] Cloudflare Access JWT authentication middleware (configuration still required).
-- [x] Workspace creation, listing, membership enforcement and role-aware site registration.
-- [x] Dashboard account connection, workspace and site registration UI.
+## Phase 1 — Foundation and workspace governance
+- [x] Monorepo: Next.js dashboard, Cloudflare Worker API and shared core.
+- [x] Multi-workspace D1 schema, tenant membership checks and role-aware access.
+- [x] Cloudflare Access JWT authentication middleware (account configuration remains required).
+- [x] Workspace and site registration dashboard.
 - [x] DNS TXT ownership challenge and verification endpoint with per-site retry limit.
-- [ ] Workspace invitations and role management.
+- [x] Email-bound, seven-day, one-time workspace invitations; accept/revoke and role management.
+- [x] Append-only workspace security audit events with a 365-day minimum retention guard.
+- [ ] Account-level export/deletion, invitation email delivery and external security assessment.
 
 ## Phase 2 — Technical SEO
-- [x] Deterministic HTML snapshot analyzer: title, description, H1, language, viewport, canonical, image alt, robots directives, JSON-LD and Open Graph.
-- [x] Dashboard local HTML snapshot analysis (browser-only; no file upload).
-- [x] Optional Cloudflare Browser Run crawl adapter for DNS TXT-verified sites (static mode, no external links/subdomains).
-- [x] robots.txt/content-signal-aware crawl job and sitemap/link discovery through the Browser Run provider.
-- [x] Per-origin robots diagnostics, page metadata capture, persisted issues and crawl history.
-- [x] Product crawl limits: 10 pages/job, three jobs per rolling day account-wide, one crawl per site per six hours.
-- [ ] Live end-to-end test against a configured Cloudflare account and independent review of Browser Run egress/SSRF/redirect safeguards.
-- [ ] Internal link graph, performance metrics, structured-data validation against external validators and report export.
+- [x] Deterministic HTML analyzer: title, description, H1, language, viewport, canonical, image alt, robots, JSON-LD and Open Graph.
+- [x] Browser-only local HTML audit and answer-readiness/entity evidence assessment.
+- [x] Optional Cloudflare Browser Run adapter for DNS TXT-verified sites; disabled until provider config is supplied.
+- [x] robots.txt/sitemap discovery, same-host page analysis, internal link extraction and persisted crawl findings.
+- [x] Internal link graph API and spreadsheet-safe CSV export for completed crawl reports.
+- [x] Crawl limits: 10 pages/job, three jobs per rolling day and one job per site per six hours.
+- [ ] Independent Browser Run egress/SSRF/redirect review and live-account end-to-end validation.
+- [ ] Performance/Core Web Vitals metrics, deeper link status checks and external structured-data validation.
 
-## Phase 3 — Search Console
-- [x] Google OAuth code flow using read-only scope, state and PKCE.
-- [x] AES-GCM encrypted token storage and access-token refresh.
-- [x] Search Console property discovery and explicit property selection.
-- [x] Manual Search Analytics sync endpoint (query/page/country/device/date), with saved rows reloadable from D1.
-- [x] Manual GSC report snapshot persistence, run history, 5-minute cooldown, four-run daily cap, 1,000-row ceiling and 90-day retention.
-- [ ] Production OAuth consent configuration and end-to-end verification.
-- [x] Dashboard static export configured for Cloudflare Pages; CI verifies the export output.
-- [ ] Cloudflare Pages and Worker production deployment; configuration guide added.
-- [x] Manual report snapshots and last-sync monitoring.
-- [x] Daily scheduled query snapshot Cron Trigger (01:00 UTC, up to 15 sites/trigger; shares site quota).
-- [ ] Trend visualizations and historical comparison across saved snapshots.
-- [x] Google URL Inspection read-only API with indexed-version result history and a 20-inspection/site/day WebScope cap.
-- [ ] Sitemap visibility listing and broader index coverage dashboards.
+## Phase 3 — Google Search Console and indexing
+- [x] Read-only Google OAuth code flow with state + PKCE and AES-GCM token storage.
+- [x] Property discovery and registered-hostname matching before selecting a property.
+- [x] Search Analytics snapshots, saved rows/history, five-minute cooldown, four runs/site/day and 1,000 rows/snapshot.
+- [x] Daily read-only GSC query snapshot Cron Trigger at 01:00 UTC; up to 15 sites per scheduled run.
+- [x] Trend aggregation and Dashboard visualization across saved query snapshots.
+- [x] Import saved GSC queries into the Keyword Lab with clicks, impressions, CTR and average-position evidence.
+- [x] Read-only Google URL Inspection and submitted-sitemap listing/history.
+- [ ] Production Google OAuth consent and live account verification.
+- [ ] Broader query/page/country/device trend comparisons and coverage alerts.
 
-## Phase 4 — Research
-- [x] Manual keyword library per site with source, language and heuristic search intent.
-- [x] Public competitor hostname registry per site.
-- [ ] Keyword discovery/volume/difficulty provider with source and quota attribution.
-- [ ] Automated public competitor crawling, comparison and content gap analysis.
+## Phase 4 — Keyword and competitor research
+- [x] Manual keyword library with language, source and heuristic intent label.
+- [x] GSC query import with snapshot-linked metrics and source attribution.
+- [x] User-selected public competitor-domain registry.
+- [ ] Keyword volume/difficulty provider with verified source, plan and quota.
+- [ ] Automated public competitor comparison, content-gap analysis and backlink research.
 
-## Phase 5 — GEO / AEO / content
-- [x] Record manual prompt/platform observations with observed, not observed and not tested states.
-- [x] Preserve optional answer excerpts, citation domains and HTTPS evidence URL.
-- [ ] Reproducible prompt-set sampling across language, locale, account state and observation date.
-- [ ] Structured content, entity and answer-readiness scoring from verifiable page evidence.
+## Phase 5 — GEO / AEO / content intelligence
+- [x] Manual GEO/AEO observations with observed, not observed and not tested states.
+- [x] Repeatable English, Nepali and Hindi prompt sets with linked observation records.
+- [x] Local HTML answer-readiness signals for title, summary, heading, structured entities, author/date and entity references.
+- [ ] Controlled multi-region prompt sampling, repeat-session evidence and lawful source capture.
+- [ ] More complete content/entity reconciliation and independently validated schema checks.
 
-## Phase 6 — Agents and automation
-- [x] Ten deterministic evidence aggregation task modules: GSC, technical SEO, keyword, competitor, GEO, AEO, content, indexing, browser research and strategy.
-- [x] Persist agent runs, evidence references, run status and a workspace daily run cap.
-- [x] Approval center with draft, submit, approve and reject transitions and event history.
-- [ ] Durable async queue, cancellation, retries and schedule triggers for agent tasks.
-- [ ] Optional LLM/model router with hard provider budgets, never required for core audits.
-- [ ] Notifications, Telegram integration, review queue and exportable patches.
+## Phase 6 — Evidence agents and approvals
+- [x] Ten deterministic evidence modules: GSC, technical SEO, keyword, competitor, GEO, AEO, content, indexing, browser research and strategy.
+- [x] Persisted agent runs, evidence records and atomic workspace daily run cap.
+- [x] Approval workflow: draft, submit, approve and reject, without applying website changes.
+- [ ] Durable asynchronous queue, retries, cancellation and scheduled research runs.
+- [ ] Optional LLM/model router with hard spend budgets; AI must not be required for core checks.
+- [ ] Notifications, Telegram and exportable/manual patch packages.
 
-## Phase 7 — Production readiness
-- [ ] Tenant isolation, security review, abuse protection and retention controls.
-- [ ] Per-user/workspace/site rate limits, quotas and audit logs.
-- [ ] Usage dashboard and hard provider quotas.
-- [ ] Deployment guides, end-to-end tests and contributor documentation.
+## Phase 7 — Production readiness and deployment
+- [x] CI applies all local D1 migrations, runs tests, typechecks workspaces, builds Dashboard and verifies static export.
+- [x] Scheduled cleanup for expired OAuth states, invitations and retained GSC/inspection data.
+- [ ] Configure real Cloudflare Access, D1, Pages custom domain, Worker custom domain and secrets.
+- [ ] Verify tenant isolation, invitation flows, role enforcement and GSC OAuth with separate real accounts.
+- [ ] Independent crawler SSRF/egress review before live crawl enablement.
+- [ ] User-level data export/deletion, broader abuse monitoring and production incident procedures.
+- [ ] Production security review and operational dashboards.
 
 ## Free-tier policy
 
-Core technical checks must not require an AI API key. Optional AI and browser providers are disabled by default, carry explicit quota limits, and must never silently fall back to a paid service. Free-tier limits can change; verify current provider terms before deployment.
+Core technical checks must not require an AI API key. Optional AI and browser providers are disabled by default, have explicit quotas and must never silently fall back to a paid service. Free-tier limits and provider terms can change; verify them before deployment.
