@@ -49,15 +49,29 @@ Set non-secret Worker variables:
 - `CF_ACCESS_AUD=YOUR_API_ACCESS_APPLICATION_AUD`
 - `GOOGLE_CLIENT_ID=YOUR_WEB_OAUTH_CLIENT_ID`
 - `GOOGLE_REDIRECT_URI=https://api.example.com/api/v1/oauth/google/callback`
+- `CLOUDFLARE_ACCOUNT_ID=YOUR_CLOUDFLARE_ACCOUNT_ID`
 
 Set secrets separately with Wrangler; never commit these values:
 
 ```sh
 pnpm --filter @webscope/worker exec wrangler secret put GOOGLE_CLIENT_SECRET
 pnpm --filter @webscope/worker exec wrangler secret put TOKEN_ENCRYPTION_KEY
+pnpm --filter @webscope/worker exec wrangler secret put BROWSER_RUN_API_TOKEN
 ```
 
 Generate a 32-byte unpadded base64url AES-GCM key using the command in [Google Search Console setup](GOOGLE-SEARCH-CONSOLE.md). Back it up securely outside GitHub; do not rotate it without a planned token re-encryption process.
+
+## Live crawler configuration
+
+The optional live crawler uses Cloudflare Browser Run's asynchronous `/crawl` API. Create a custom Cloudflare API token with the **Browser Run - Edit** permission and store it as the Worker secret `BROWSER_RUN_API_TOKEN`. Set the account identifier as `CLOUDFLARE_ACCOUNT_ID`.
+
+The API only accepts a crawl for a registered website whose DNS TXT ownership status is verified. It uses the registered canonical URL, static HTML mode (`render: false`), a maximum of 10 pages per job, no external links or subdomains, and `crawlPurposes: ["search"]` with `contentUse: "reference"`. WebScope imposes an account-wide maximum of three jobs in a rolling 24-hour window and one job per website every six hours. The Dashboard defaults to five pages per job.
+
+Cloudflare Browser Run starts each crawl asynchronously; the Dashboard polls its job status and fetches records when complete. Crawl output includes per-origin robots diagnostics. Browser Run discovers from links and sitemaps according to its `source` setting and handles its own robots/content-signal enforcement. WebScope does not crawl customer pages with a raw Worker `fetch()`, and it does not store the raw HTML response after extracting the page signals and findings.
+
+Workers Free currently allows five crawl jobs per day and up to 100 pages per crawl; WebScope's lower limits apply. Free-plan browser-hour quotas and future billing for `render: false` after its beta can change, so check current Cloudflare limits and pricing before enabling production crawls. See [Cloudflare Browser Run crawl documentation](https://developers.cloudflare.com/browser-run/quick-actions/crawl-endpoint/) and [limits](https://developers.cloudflare.com/browser-run/limits/).
+
+The live crawler is still an optional provider integration, not enabled until the account ID, token permission, and deployment settings are configured. Before public multi-tenant launch, review the provider's egress/SSRF protections, abuse limits, privacy terms and retention behavior. DNS verification does not prove that a site is safe to crawl.
 
 ## Google OAuth configuration
 
@@ -70,6 +84,7 @@ See [Google Search Console setup](GOOGLE-SEARCH-CONSOLE.md).
 ## Pre-launch checklist
 
 - [ ] Pages static export built and served from its custom domain.
+- [ ] Browser Run account ID and dedicated `Browser Run - Edit` API token configured in Worker vars/secrets.
 - [ ] Worker deployed to a custom API hostname.
 - [ ] Cloudflare Access application protects the API hostname and the expected identity can sign in.
 - [ ] Access JWT assertion is verified by the Worker.
@@ -81,6 +96,6 @@ See [Google Search Console setup](GOOGLE-SEARCH-CONSOLE.md).
 - [ ] Worker secrets and encryption-key backup verified.
 - [ ] Rate limits, audit logging, retention/deletion, quotas and incident monitoring reviewed.
 
-**Do not enable public website crawling yet.** The live crawler remains blocked until DNS/IP resolution checks, IPv4/IPv6 deny lists, redirect revalidation, DNS rebinding protection, egress restrictions, robots handling, crawl budgets and abuse controls are implemented and tested.
+**Do not enable public multi-tenant website crawling yet.** The optional Browser Run adapter is implemented and requires DNS TXT ownership, fixed provider endpoints, provider-side robots/content-signal controls and strict per-site/account quotas. Complete an independent review of provider egress/SSRF protections, domain rebinding/redirect handling, abuse controls, privacy and data retention before opening it to untrusted public users.
 
 This repository has not been deployed to a Cloudflare account. Cloudflare account access, D1 ID, Access application identifiers and Google OAuth credentials must be supplied/configured before any production deployment.
