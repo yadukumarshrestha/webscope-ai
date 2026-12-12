@@ -102,3 +102,44 @@ describe("Search Console date validation", () => {
     expect(isValidGscDate("12/09/2026")).toBe(false);
   });
 });
+
+
+import { extractHtmlPageSignals, isSameHostnamePage, parseRobotsTxt, parseSitemapLocations } from "./crawl-utils";
+
+describe("crawler discovery parsers", () => {
+  it("parses sitemap declarations and crawl delay from robots.txt", () => {
+    const parsed = parseRobotsTxt(
+      "User-agent: *\nDisallow: /private/\nAllow: /private/public/\nCrawl-delay: 2\nSitemap: https://example.com/sitemap.xml",
+      "https://example.com/"
+    );
+    expect(parsed.sitemaps).toEqual(["https://example.com/sitemap.xml"]);
+    expect(parsed.crawlDelaySeconds).toBe(2);
+    expect(parsed.userAgentGroups[0]?.disallow).toContain("/private/");
+    expect(parsed.userAgentGroups[0]?.allow).toContain("/private/public/");
+  });
+
+  it("deduplicates sitemap locations and rejects external hosts", () => {
+    const xml = "<urlset><url><loc>https://example.com/a</loc></url>" +
+      "<url><loc>https://example.com/a</loc></url><url><loc>https://evil.example/a</loc></url></urlset>";
+    expect(parseSitemapLocations(xml, "https://example.com/")).toEqual(["https://example.com/a"]);
+  });
+
+  it("extracts deterministic SEO page signals", () => {
+    const html = "<html lang=\"ne\"><head><title>नमूना</title>" +
+      "<meta name=\"description\" content=\"विवरण\"><meta name=\"robots\" content=\"index,follow\">" +
+      "<link rel=\"canonical\" href=\"https://example.com/a\">" +
+      "<script type=\"application/ld+json\">{\"@type\":\"Article\"}</script></head>" +
+      "<body><h1>Heading</h1><p>One two three four</p></body></html>";
+    expect(extractHtmlPageSignals(html)).toMatchObject({
+      title: "नमूना", description: "विवरण", robots: "index,follow",
+      canonicalUrl: "https://example.com/a", language: "ne", h1Count: 1, hasJsonLd: true
+    });
+  });
+
+  it("accepts only pages on the registered host and standard web ports", () => {
+    expect(isSameHostnamePage("example.com", "https://example.com/a")).toBe(true);
+    expect(isSameHostnamePage("example.com", "https://www.example.com/a")).toBe(false);
+    expect(isSameHostnamePage("example.com", "https://example.com:8443/a")).toBe(false);
+    expect(isSameHostnamePage("example.com", "http://127.0.0.1/")).toBe(false);
+  });
+});
