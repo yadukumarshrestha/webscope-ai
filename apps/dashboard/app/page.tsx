@@ -21,6 +21,7 @@ type Site = {
   verification_token: string | null;
   verification_method: string;
   verified_at: string | null;
+  last_synced_at: string | null;
 };
 type GscProperty = { site_url: string; permission_level: string };
 type GscQueryRow = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
@@ -369,10 +370,15 @@ export default function Home() {
         }
       );
       setQueryReports((current) => ({ ...current, [siteId]: result }));
-      const history = await apiRequest<{ sync_runs: GscSyncRun[] }>(
-        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/sync-runs`
-      );
-      setSyncHistory((current) => ({ ...current, [siteId]: history.sync_runs }));
+      try {
+        const history = await apiRequest<{ sync_runs: GscSyncRun[] }>(
+          `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/sync-runs`
+        );
+        setSyncHistory((current) => ({ ...current, [siteId]: history.sync_runs }));
+      } catch {
+        // The report itself is already saved; history is an optional secondary view.
+      }
+      await loadSites(selectedWorkspaceId);
       setMessage(`Saved ${result.sync_run.row_count} Search Console query rows to this workspace.`);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Could not save the Search Console report.");
@@ -491,7 +497,7 @@ export default function Home() {
                 <article className="site-card" key={site.id}>
                   <div className="site-row">
                     <div className="site-avatar"><Globe2 size={19}/></div>
-                    <div className="site-details"><strong>{site.label || site.hostname}</strong><a href={site.canonical_url} target="_blank" rel="noreferrer">{site.canonical_url} <ExternalLink size={11}/></a></div>
+                    <div className="site-details"><strong>{site.label || site.hostname}</strong><a href={site.canonical_url} target="_blank" rel="noreferrer">{site.canonical_url} <ExternalLink size={11}/></a>{site.last_synced_at && <span className="site-last-sync">GSC last synced · {new Date(site.last_synced_at.replace(" ", "T") + "Z").toLocaleString()}</span>}</div>
                     <span className={site.verification_status === "verified" ? "site-badge site-badge-verified" : "site-badge"}><span/> {site.verification_status}</span>
                   </div>
                   {site.verification_status !== "verified" && (
