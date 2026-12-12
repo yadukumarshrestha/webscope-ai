@@ -36,6 +36,9 @@ describe("normalizePublicSiteUrl", () => {
     expect(() => normalizePublicSiteUrl("http://localhost:8080")).toThrow();
     expect(() => normalizePublicSiteUrl("http://127.0.0.1")).toThrow();
     expect(() => normalizePublicSiteUrl("http://router.local")).toThrow();
+    expect(() => normalizePublicSiteUrl("http://intranet")).toThrow();
+    expect(() => normalizePublicSiteUrl("http://site.example")).toThrow();
+    expect(() => normalizePublicSiteUrl("http://hidden.onion")).toThrow();
   });
   it("rejects non-HTTP protocols and credentials", () => {
     expect(() => normalizePublicSiteUrl("file:///etc/passwd")).toThrow();
