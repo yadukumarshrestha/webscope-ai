@@ -322,6 +322,32 @@ async function hasDnsVerificationRecord(hostname: string, token: string): Promis
   }
 }
 
+function getSearchConsolePropertyHostname(propertyUrl: string): string | null {
+  try {
+    if (propertyUrl.startsWith("sc-domain:")) {
+      const rawDomain = propertyUrl.slice("sc-domain:".length).trim();
+      if (!rawDomain || rawDomain.includes("/") || rawDomain.includes(":")) return null;
+      const domain = new URL(`https://${rawDomain}`).hostname.toLowerCase().replace(/\\.$/, "");
+      return domain.includes(".") ? domain : null;
+    }
+    const url = new URL(propertyUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    const hostname = url.hostname.toLowerCase().replace(/\\.$/, "");
+    return hostname.includes(".") ? hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+function isRelatedSearchConsoleProperty(siteHostname: string, propertyUrl: string): boolean {
+  const propertyHostname = getSearchConsolePropertyHostname(propertyUrl);
+  const site = siteHostname.toLowerCase().replace(/\\.$/, "");
+  if (!propertyHostname || !site) return false;
+  return propertyHostname === site ||
+    propertyHostname.endsWith(`.${site}`) ||
+    site.endsWith(`.${propertyHostname}`);
+}
+
 async function listGoogleSearchConsoleProperties(accessToken: string): Promise<GscProperty[] | null> {
   const response = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
@@ -504,7 +530,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
     }
     const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
     if (!hostname || hostname.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) ||
-        hostname === "localhost" || hostname.endsWith(".localhost") ||
+        !hostname.includes(".") || hostname === "localhost" || hostname.endsWith(".localhost") ||
         hostname.endsWith(".local") || hostname.endsWith(".internal") ||
         hostname.endsWith(".test") || hostname.endsWith(".example") ||
         hostname.endsWith(".invalid") || hostname.endsWith(".onion")) {
@@ -788,8 +814,8 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/properties", async (c
   const siteId = c.req.param("siteId");
   const membership = await findMembership(db, workspaceId, identity.id);
   if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
-  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
-    .bind(siteId, workspaceId).first<{ id: string }>();
+  const site = await db.prepare("SELECT id, hostname FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string; hostname: string }>();
   if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
 
   const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
@@ -797,7 +823,7 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/properties", async (c
   const properties = await listGoogleSearchConsoleProperties(token.accessToken);
   if (!properties) return c.json({ error: "gsc_provider_error", message: "Google Search Console properties could not be loaded." }, 502);
   return c.json({
-    properties: properties.map((property) => ({
+    properties: properties.filter((property) => isRelatedSearchConsoleProperty(site.hostname, property.siteUrl)).map((property) => ({
       site_url: property.siteUrl,
       permission_level: property.permissionLevel
     })),
@@ -820,15 +846,17 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/property", async (c)
   if (!body || typeof body.site_url !== "string" || body.site_url.length > 2048) {
     return c.json({ error: "invalid_property", message: "Choose a Search Console property from the available list." }, 400);
   }
-  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
-    .bind(siteId, workspaceId).first<{ id: string }>();
+  const site = await db.prepare("SELECT id, hostname FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string; hostname: string }>();
   if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
 
   const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
   if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize the Google Search Console account." }, 409);
   const properties = await listGoogleSearchConsoleProperties(token.accessToken);
-  const selected = properties?.find((property) => property.siteUrl === body.site_url);
-  if (!selected) return c.json({ error: "property_not_accessible", message: "This property is not available to the connected Google account." }, 403);
+  const selected = properties?.find((property) =>
+    property.siteUrl === body.site_url && isRelatedSearchConsoleProperty(site.hostname, property.siteUrl)
+  );
+  if (!selected) return c.json({ error: "property_not_accessible", message: "Choose an accessible Google Search Console property that matches this registered website." }, 403);
 
   await db.prepare(
     "UPDATE integrations SET external_account_ref = ?, status = 'connected' WHERE id = ?"
