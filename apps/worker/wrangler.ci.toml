@@ -1,0 +1,9 @@
+name = "webscope-ai-ci"
+main = "src/index.ts"
+compatibility_date = "2025-01-09"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "webscope-ai-ci"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "../../database/migrations"
