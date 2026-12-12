@@ -1047,6 +1047,60 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
   }
 });
 
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/rows", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const syncRunId = c.req.param("syncRunId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+
+  const run = await db.prepare(
+    `SELECT id, property_url, dimension, start_date, end_date, status, row_count
+     FROM gsc_sync_runs
+     WHERE id = ? AND workspace_id = ? AND site_id = ? AND status = 'completed'
+     LIMIT 1`
+  ).bind(syncRunId, workspaceId, siteId).first<{
+    id: string; property_url: string; dimension: string; start_date: string;
+    end_date: string; status: string; row_count: number;
+  }>();
+  if (!run) return c.json({ error: "not_found", message: "Saved Search Console snapshot not found." }, 404);
+
+  const rows = await db.prepare(
+    `SELECT keys_json, clicks, impressions, ctr, position
+     FROM gsc_performance_rows
+     WHERE sync_run_id = ?
+     ORDER BY clicks DESC, impressions DESC
+     LIMIT 1000`
+  ).bind(syncRunId).all<{
+    keys_json: string; clicks: number; impressions: number; ctr: number; position: number;
+  }>();
+
+  return c.json({
+    sync_run: {
+      id: run.id,
+      status: run.status,
+      source: "Google Search Console API",
+      data_state: "reported_by_google",
+      property: run.property_url,
+      start_date: run.start_date,
+      end_date: run.end_date,
+      dimension: run.dimension,
+      row_count: run.row_count,
+      row_limit: 1000
+    },
+    rows: (rows.results ?? []).map((row) => {
+      let keys: string[] = [];
+      try {
+        const parsed: unknown = JSON.parse(row.keys_json);
+        if (Array.isArray(parsed) && parsed.every((value) => typeof value === "string")) keys = parsed;
+      } catch { /* ignore malformed stored row data */ }
+      return { keys, clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position };
+    })
+  });
+});
+
 app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs", async (c) => {
   const db = getDatabase(c)!;
   const identity = c.get("identity");
