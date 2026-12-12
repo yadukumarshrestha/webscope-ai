@@ -636,6 +636,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verify", async (c) => {
   ).bind(siteId, workspaceId, candidate.verification_token).run();
 
   if (!update.success) return c.json({ error: "verification_save_failed", message: "The DNS record matched but the verification status could not be saved." }, 500);
+  if (!update.meta.changes) return c.json({ error: "verification_conflict", message: "The verification token changed while DNS was being checked. Refresh and try again." }, 409);
   return c.json({ verified: true, verified_at: new Date().toISOString(), method: "dns_txt" });
 });
 
