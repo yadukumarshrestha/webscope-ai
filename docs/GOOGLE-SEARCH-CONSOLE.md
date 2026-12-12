@@ -10,6 +10,7 @@ The integration currently supports:
 - Explicit selection of one accessible property per registered website.
 - Read-only Search Analytics queries (query, page, country, device or date dimension).
 - Explicit "Sync & save report" action that persists a bounded snapshot and sync history in WebScope D1.
+- Daily scheduled read-only query snapshot at 01:00 UTC for connected sites; each scheduled snapshot uses a recent complete reporting window.
 - Five-minute per-site sync cooldown, four-sync per-site daily cap and a 1,000-row cap per saved snapshot.
 - Saved sync history is retained for 90 days; expired snapshots are pruned when a new sync is requested.
 - Indexed-version URL Inspection with a 20-request per-site daily cap and five-minute cooldown for the same URL.
@@ -87,6 +88,12 @@ All routes below require a valid Cloudflare Access identity, workspace membershi
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/rows` — reload the saved report rows.
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — inspect a URL using Google's indexed-version-only report; JSON body: `{"url":"https://example.com/page","language_code":"en-US"}`.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — list recent inspection records.
+
+## Scheduled sync
+
+The Worker has a daily Cron Trigger at **01:00 UTC (06:45 Nepal time)**. It selects up to 15 connected Search Console integrations per run, prioritizing the sites with the oldest `last_synced_at`. For each site it requests one query-dimension snapshot for the 7-day reporting window ending three calendar days before the run date, saves it to D1, and updates the integration's last-sync time.
+
+Scheduled syncs share the same per-site quota as manual syncs: maximum four sync runs in a rolling 24 hours, with a five-minute cooldown. The cron does not submit sitemaps, request indexing or alter Search Console properties. Google may still report delayed or partial data, so snapshot dates and source should always be visible.
 
 The selected property must match the registered hostname: URL-prefix properties must match exactly; a domain property may cover the registered host or a subdomain. This helps prevent Search Console metrics from being attached to an unrelated website.
 
