@@ -8,6 +8,10 @@ type Bindings = {
   DASHBOARD_ORIGIN?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  TOKEN_ENCRYPTION_KEY?: string;
 };
 
 type AccessIdentity = {
@@ -125,6 +129,172 @@ app.use("/api/*", cors({
   credentials: true,
   maxAge: 600
 }));
+
+type OAuthStateRecord = {
+  state_hash: string;
+  workspace_id: string;
+  site_id: string;
+  user_id: string;
+  code_verifier_ciphertext: string;
+  code_verifier_iv: string;
+  expires_at: string;
+};
+
+type GscCredentials = {
+  access_token: string;
+  refresh_token?: string;
+  token_type?: string;
+};
+
+type GscIntegration = {
+  id: string;
+  status: string;
+  external_account_ref: string | null;
+  credentials_ciphertext: string | null;
+  credentials_iv: string | null;
+  token_expiry_at: string | null;
+  scopes: string | null;
+};
+
+type GscProperty = {
+  siteUrl: string;
+  permissionLevel: string;
+};
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function fromBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function getEncryptionKeyMaterial(value?: string): Uint8Array {
+  if (!value) throw new Error("Token encryption key is not configured.");
+  const bytes = fromBase64Url(value.trim());
+  if (bytes.byteLength !== 32) throw new Error("Token encryption key must be a base64url-encoded 32-byte key.");
+  return bytes;
+}
+
+async function importEncryptionKey(value?: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", getEncryptionKeyMaterial(value), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+async function encryptText(plainText: string, keyValue?: string): Promise<{ ciphertext: string; iv: string }> {
+  const key = await importEncryptionKey(keyValue);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plainText));
+  return { ciphertext: toBase64Url(new Uint8Array(encrypted)), iv: toBase64Url(iv) };
+}
+
+async function decryptText(ciphertext: string, iv: string, keyValue?: string): Promise<string> {
+  const key = await importEncryptionKey(keyValue);
+  const decrypted = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64Url(iv) },
+    key,
+    fromBase64Url(ciphertext)
+  );
+  return new TextDecoder().decode(decrypted);
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+
+function randomBase64Url(byteLength = 32): string {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+
+function configuredHttpsUrl(value?: string, allowLocalHttp = false): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const localHttp = allowLocalHttp && url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+    if (url.username || url.password || (url.protocol !== "https:" && !localHttp)) return null;
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+
+function dashboardRedirect(c: { env: Bindings; redirect(url: string, status?: 301 | 302 | 303 | 307 | 308): Response }, result: string, siteId?: string): Response {
+  const origin = configuredHttpsUrl(c.env.DASHBOARD_ORIGIN, c.env.APP_ENV !== "production");
+  if (!origin) return new Response("Dashboard redirect is not configured.", { status: 503 });
+  const target = new URL("/", origin);
+  target.searchParams.set("gsc", result);
+  if (siteId) target.searchParams.set("site", siteId);
+  return c.redirect(target.toString(), 302);
+}
+
+async function loadGscIntegration(db: D1Database, workspaceId: string, siteId: string): Promise<GscIntegration | null> {
+  return db.prepare(
+    `SELECT id, status, external_account_ref, credentials_ciphertext,
+            credentials_iv, token_expiry_at, scopes
+     FROM integrations
+     WHERE workspace_id = ? AND site_id = ? AND provider = 'google-search-console'
+     LIMIT 1`
+  ).bind(workspaceId, siteId).first<GscIntegration>();
+}
+
+async function getGscAccessToken(
+  env: Bindings,
+  db: D1Database,
+  workspaceId: string,
+  siteId: string
+): Promise<{ accessToken: string; integration: GscIntegration } | null> {
+  const integration = await loadGscIntegration(db, workspaceId, siteId);
+  if (!integration?.credentials_ciphertext || !integration.credentials_iv) return null;
+
+  const raw = await decryptText(integration.credentials_ciphertext, integration.credentials_iv, env.TOKEN_ENCRYPTION_KEY);
+  const credentials = JSON.parse(raw) as GscCredentials;
+  if (Date.parse(integration.token_expiry_at ?? "") > Date.now() + 60_000) {
+    return { accessToken: credentials.access_token, integration };
+  }
+  if (!credentials.refresh_token || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return null;
+
+  const body = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID,
+    client_secret: env.GOOGLE_CLIENT_SECRET,
+    refresh_token: credentials.refresh_token,
+    grant_type: "refresh_token"
+  });
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+    redirect: "error"
+  });
+  const refreshed = await response.json() as { access_token?: string; expires_in?: number; token_type?: string };
+  if (!response.ok || !refreshed.access_token) return null;
+
+  const nextCredentials: GscCredentials = {
+    access_token: refreshed.access_token,
+    refresh_token: credentials.refresh_token,
+    token_type: refreshed.token_type ?? "Bearer"
+  };
+  const encrypted = await encryptText(JSON.stringify(nextCredentials), env.TOKEN_ENCRYPTION_KEY);
+  const expiry = new Date(Date.now() + Math.max(60, refreshed.expires_in ?? 3600) * 1000).toISOString();
+  await db.prepare(
+    "UPDATE integrations SET credentials_ciphertext = ?, credentials_iv = ?, token_expiry_at = ?, status = 'connected' WHERE id = ?"
+  ).bind(encrypted.ciphertext, encrypted.iv, expiry, integration.id).run();
+
+  return { accessToken: nextCredentials.access_token, integration: { ...integration, credentials_ciphertext: encrypted.ciphertext, credentials_iv: encrypted.iv, token_expiry_at: expiry } };
+}
+
+async function listGoogleSearchConsoleProperties(accessToken: string): Promise<GscProperty[] | null> {
+  const response = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    redirect: "error"
+  });
+  const payload = await response.json() as { siteEntry?: GscProperty[] };
+  if (!response.ok) return null;
+  return Array.isArray(payload.siteEntry) ? payload.siteEntry : [];
+}
 
 app.get("/api/health", (c) => c.json({
   ok: true,
@@ -320,6 +490,261 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
   return c.json({
     site: { id: siteId, hostname, canonical_url: canonicalUrl, label, verification_status: "unverified" }
   }, 201);
+});
+
+
+// Google Search Console OAuth initiation. Only the read-only Search Console scope is requested.
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/connect", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your workspace role cannot connect integrations." }, 403);
+  }
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found in this workspace." }, 404);
+
+  const redirectUri = configuredHttpsUrl(c.env.GOOGLE_REDIRECT_URI, c.env.APP_ENV !== "production");
+  if (!c.env.GOOGLE_CLIENT_ID || !c.env.GOOGLE_CLIENT_SECRET || !redirectUri || !c.env.TOKEN_ENCRYPTION_KEY) {
+    return c.json({ error: "gsc_not_configured", message: "Google OAuth credentials, redirect URI and token encryption key must be configured." }, 503);
+  }
+
+  let keyIsValid = false;
+  try { getEncryptionKeyMaterial(c.env.TOKEN_ENCRYPTION_KEY); keyIsValid = true; } catch { /* fail closed below */ }
+  if (!keyIsValid) return c.json({ error: "gsc_encryption_not_configured", message: "The token encryption key must decode to exactly 32 bytes." }, 503);
+
+  const state = randomBase64Url();
+  const stateHash = await sha256Base64Url(state);
+  const verifier = randomBase64Url(48);
+  const challenge = await sha256Base64Url(verifier);
+  const encryptedVerifier = await encryptText(verifier, c.env.TOKEN_ENCRYPTION_KEY);
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+
+  await db.prepare(
+    `INSERT INTO oauth_states
+      (state_hash, workspace_id, site_id, user_id, code_verifier_ciphertext, code_verifier_iv, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(stateHash, workspaceId, siteId, identity.id, encryptedVerifier.ciphertext, encryptedVerifier.iv, expiresAt).run();
+
+  const authorization = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authorization.searchParams.set("client_id", c.env.GOOGLE_CLIENT_ID);
+  authorization.searchParams.set("redirect_uri", redirectUri);
+  authorization.searchParams.set("response_type", "code");
+  authorization.searchParams.set("scope", "https://www.googleapis.com/auth/webmasters.readonly");
+  authorization.searchParams.set("access_type", "offline");
+  authorization.searchParams.set("include_granted_scopes", "true");
+  authorization.searchParams.set("prompt", "consent");
+  authorization.searchParams.set("state", state);
+  authorization.searchParams.set("code_challenge", challenge);
+  authorization.searchParams.set("code_challenge_method", "S256");
+
+  return c.json({ authorization_url: authorization.toString(), expires_in_seconds: 600 });
+});
+
+// OAuth callback remains behind Cloudflare Access. It requires the same verified user
+// who initiated the flow and consumes the one-time state before exchanging the code.
+app.get("/api/v1/oauth/google/callback", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const state = c.req.query("state") ?? "";
+  if (!state || state.length > 256) return dashboardRedirect(c, "error");
+
+  const stateHash = await sha256Base64Url(state);
+  const pending = await db.prepare(
+    `UPDATE oauth_states SET consumed_at = datetime('now')
+     WHERE state_hash = ? AND user_id = ? AND consumed_at IS NULL AND expires_at > datetime('now')
+     RETURNING state_hash, workspace_id, site_id, user_id,
+               code_verifier_ciphertext, code_verifier_iv, expires_at`
+  ).bind(stateHash, identity.id).first<OAuthStateRecord>();
+
+  if (!pending) return dashboardRedirect(c, "expired");
+  const siteId = pending.site_id;
+  const providerError = c.req.query("error");
+  const code = c.req.query("code") ?? "";
+  if (providerError || !code || code.length > 4096) return dashboardRedirect(c, "denied", siteId);
+
+  const membership = await findMembership(db, pending.workspace_id, identity.id);
+  if (!membership || !["owner", "admin", "analyst"].includes(membership.role)) {
+    return dashboardRedirect(c, "forbidden", siteId);
+  }
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, pending.workspace_id).first<{ id: string }>();
+  if (!site) return dashboardRedirect(c, "site_missing", siteId);
+
+  const redirectUri = configuredHttpsUrl(c.env.GOOGLE_REDIRECT_URI, c.env.APP_ENV !== "production");
+  if (!redirectUri || !c.env.GOOGLE_CLIENT_ID || !c.env.GOOGLE_CLIENT_SECRET || !c.env.TOKEN_ENCRYPTION_KEY) {
+    return dashboardRedirect(c, "not_configured", siteId);
+  }
+
+  try {
+    const verifier = await decryptText(pending.code_verifier_ciphertext, pending.code_verifier_iv, c.env.TOKEN_ENCRYPTION_KEY);
+    const tokenBody = new URLSearchParams({
+      code,
+      client_id: c.env.GOOGLE_CLIENT_ID,
+      client_secret: c.env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+      code_verifier: verifier
+    });
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: tokenBody,
+      redirect: "error"
+    });
+    const tokenData = await tokenResponse.json() as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      token_type?: string;
+      scope?: string;
+    };
+    if (!tokenResponse.ok || !tokenData.access_token) return dashboardRedirect(c, "token_exchange_failed", siteId);
+
+    const existing = await loadGscIntegration(db, pending.workspace_id, siteId);
+    let previousRefreshToken: string | undefined;
+    if (existing?.credentials_ciphertext && existing.credentials_iv) {
+      try {
+        const prior = JSON.parse(await decryptText(existing.credentials_ciphertext, existing.credentials_iv, c.env.TOKEN_ENCRYPTION_KEY)) as GscCredentials;
+        previousRefreshToken = prior.refresh_token;
+      } catch { /* replace with the newly issued token set */ }
+    }
+
+    const credentials: GscCredentials = {
+      access_token: tokenData.access_token,
+      refresh_token: tokenData.refresh_token ?? previousRefreshToken,
+      token_type: tokenData.token_type ?? "Bearer"
+    };
+    const encrypted = await encryptText(JSON.stringify(credentials), c.env.TOKEN_ENCRYPTION_KEY);
+    const expiry = new Date(Date.now() + Math.max(60, tokenData.expires_in ?? 3600) * 1000).toISOString();
+    const scopes = tokenData.scope ?? "https://www.googleapis.com/auth/webmasters.readonly";
+    await db.prepare(
+      `INSERT INTO integrations
+        (id, workspace_id, site_id, provider, status, credentials_ciphertext, credentials_iv, token_expiry_at, scopes)
+       VALUES (?, ?, ?, 'google-search-console', 'connected', ?, ?, ?, ?)
+       ON CONFLICT(workspace_id, site_id, provider) DO UPDATE SET
+         status = 'connected',
+         credentials_ciphertext = excluded.credentials_ciphertext,
+         credentials_iv = excluded.credentials_iv,
+         token_expiry_at = excluded.token_expiry_at,
+         scopes = excluded.scopes,
+         external_account_ref = NULL,
+         last_synced_at = NULL`
+    ).bind(crypto.randomUUID(), pending.workspace_id, siteId, encrypted.ciphertext, encrypted.iv, expiry, scopes).run();
+
+    return dashboardRedirect(c, "connected", siteId);
+  } catch {
+    return dashboardRedirect(c, "callback_failed", siteId);
+  }
+});
+
+// Enumerate only the Search Console properties Google grants to the connected account.
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/properties", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
+  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize the Google Search Console account." }, 409);
+  const properties = await listGoogleSearchConsoleProperties(token.accessToken);
+  if (!properties) return c.json({ error: "gsc_provider_error", message: "Google Search Console properties could not be loaded." }, 502);
+  return c.json({
+    properties: properties.map((property) => ({
+      site_url: property.siteUrl,
+      permission_level: property.permissionLevel
+    })),
+    selected_property: token.integration.external_account_ref
+  });
+});
+
+// Store a property only after checking it against Google's live read-only property list.
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/property", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your workspace role cannot change integrations." }, 403);
+  }
+  const body = await readJson(c);
+  if (!body || typeof body.site_url !== "string" || body.site_url.length > 2048) {
+    return c.json({ error: "invalid_property", message: "Choose a Search Console property from the available list." }, 400);
+  }
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
+  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize the Google Search Console account." }, 409);
+  const properties = await listGoogleSearchConsoleProperties(token.accessToken);
+  const selected = properties?.find((property) => property.siteUrl === body.site_url);
+  if (!selected) return c.json({ error: "property_not_accessible", message: "This property is not available to the connected Google account." }, 403);
+
+  await db.prepare(
+    "UPDATE integrations SET external_account_ref = ?, status = 'connected' WHERE id = ?"
+  ).bind(selected.siteUrl, token.integration.id).run();
+  return c.json({ selected_property: selected.siteUrl, permission_level: selected.permissionLevel });
+});
+
+// Search Analytics uses POST for a read-only query. Limit dimensions and rows to control quota use.
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/performance", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+
+  const startDate = c.req.query("startDate") ?? "";
+  const endDate = c.req.query("endDate") ?? "";
+  const dimension = c.req.query("dimension") ?? "query";
+  const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate ||
+      new Date(`${endDate}T00:00:00Z`).getTime() > Date.now() ||
+      !["query", "page", "country", "device", "date"].includes(dimension)) {
+    return c.json({ error: "invalid_query", message: "Provide a valid date range and one supported dimension (query, page, country, device or date)." }, 400);
+  }
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
+  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize the Google Search Console account." }, 409);
+  if (!token.integration.external_account_ref) {
+    return c.json({ error: "gsc_property_not_selected", message: "Select a Search Console property before requesting performance data." }, 409);
+  }
+
+  const endpoint = new URL(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(token.integration.external_account_ref)}/searchAnalytics/query`);
+  const response = await fetch(endpoint.toString(), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token.accessToken}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ startDate, endDate, dimensions: [dimension], rowLimit: 25000 }),
+    redirect: "error"
+  });
+  const data = await response.json() as { rows?: Array<{ keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number }> };
+  if (!response.ok) return c.json({ error: "gsc_query_failed", message: "Google Search Console could not complete this analytics query." }, 502);
+  return c.json({
+    source: "Google Search Console API",
+    data_state: "reported_by_google",
+    property: token.integration.external_account_ref,
+    start_date: startDate,
+    end_date: endDate,
+    dimension,
+    rows: data.rows ?? []
+  });
 });
 
 app.notFound((c) => c.json({ error: "not_found", message: "The requested API route does not exist." }, 404));
