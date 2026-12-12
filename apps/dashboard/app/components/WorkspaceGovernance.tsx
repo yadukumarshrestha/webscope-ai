@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Clipboard, History, LoaderCircle, MailPlus, RefreshCw, ShieldCheck, UserMinus, Users, X } from "lucide-react";
+import { Clipboard, Download, History, LoaderCircle, MailPlus, RefreshCw, ShieldCheck, UserMinus, Users } from "lucide-react";
 
 type Props = { workspaceId: string; role: "owner" | "admin" | "analyst" | "viewer" | undefined };
 type Member = { user_id: string; email: string; display_name: string | null; role: string; joined_at: string };
@@ -61,6 +61,39 @@ export function WorkspaceGovernance({ workspaceId, role }: Props) {
   }, [canView, workspaceId, prefix]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  const exportWorkspace = async () => {
+    setBusyId("export");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`${API_BASE}${prefix}/export.json`, {
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" }
+      });
+      if (!response.ok) {
+        let message = `Workspace export failed (${response.status})`;
+        try { const body = await response.json() as { message?: string }; message = body.message || message; } catch {}
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `webscope-workspace-${workspaceId}-export.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      setNotice("Workspace data export downloaded. Check the export file's truncated flag and row limits.");
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not export workspace data.");
+    } finally {
+      setBusyId("");
+    }
+  };
 
   const invite = async () => {
     setBusyId("invite");
@@ -144,9 +177,14 @@ export function WorkspaceGovernance({ workspaceId, role }: Props) {
     <section className="governance-panel" id="workspace-governance">
       <div className="governance-heading">
         <div><span className="eyebrow">WORKSPACE SECURITY</span><h2>Members & audit trail</h2><p>Manage access, one-time invitations and workspace security events.</p></div>
-        <button className="outline-button" disabled={loading} onClick={() => void refresh()}>
-          {loading ? <LoaderCircle className="spin" size={13}/> : <RefreshCw size={13}/>} Refresh
-        </button>
+        <div className="governance-header-actions">
+          <button className="outline-button" disabled={busyId === "export"} onClick={() => void exportWorkspace()}>
+            {busyId === "export" ? <LoaderCircle className="spin" size={13}/> : <Download size={13}/>} Export workspace JSON
+          </button>
+          <button className="outline-button" disabled={loading} onClick={() => void refresh()}>
+            {loading ? <LoaderCircle className="spin" size={13}/> : <RefreshCw size={13}/>} Refresh
+          </button>
+        </div>
       </div>
       {error && <p className="inline-error">{error}</p>}
       {notice && <p className="inline-success"><ShieldCheck size={13}/>{notice}</p>}
