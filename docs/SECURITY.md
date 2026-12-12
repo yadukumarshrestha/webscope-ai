@@ -17,7 +17,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Manual GSC syncs are capped to one per five minutes, four per site per rolling day and 1,000 rows per snapshot. GSC snapshots older than 90 days are pruned on the next sync.
 - Google URL Inspection is read-only, restricts URLs to the registered site hostname, caps requests at 20 per site per rolling day and applies a five-minute same-URL cooldown.
 - Google token refresh and API requests use fixed Google endpoints; there is no generic arbitrary-URL fetch route.
-- Live crawl requests require a verified registered hostname and use a fixed Cloudflare Browser Run API endpoint; the customer URL is the saved canonical site URL, and external links/subdomains are disabled.
+- Live crawl requests require a verified registered hostname and an explicit `ENABLE_LIVE_CRAWLER=true` opt-in; they use a fixed Cloudflare Browser Run API endpoint, the customer's saved canonical URL and no external links/subdomains.
 - Browser Run audits use provider robots/Content Signals handling, static fetch mode, at most 10 pages/job, three jobs per WebScope account per rolling day and one job per site per six hours. These limits are product-side caps, not proof of provider egress safety.
 - Keyword, competitor, GEO/AEO and recommendation records are tenant-scoped to a workspace and registered site. Manual GEO/AEO observations are explicitly sampled; they are not global rankings.
 - Recommendations and approvals are records only. No automatic website/CMS/DB writes or deployment actions exist.
