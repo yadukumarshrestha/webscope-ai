@@ -30,7 +30,8 @@
 - [x] Dashboard static export configured for Cloudflare Pages; CI verifies the export output.
 - [ ] Cloudflare Pages and Worker production deployment; configuration guide added.
 - [x] Manual report snapshots and last-sync monitoring.
-- [ ] Scheduled daily syncs and trend visualizations across snapshots.
+- [x] Daily scheduled query snapshot Cron Trigger (01:00 UTC, up to 15 sites/trigger; shares site quota).
+- [ ] Trend visualizations and historical comparison across saved snapshots.
 - [x] Google URL Inspection read-only API with indexed-version result history and a 20-inspection/site/day WebScope cap.
 - [ ] Sitemap visibility listing and broader index coverage dashboards.
 
