@@ -466,15 +466,16 @@ app.get("/api/v1/workspaces/:workspaceId/sites", async (c) => {
 
   const sites = await db.prepare(
     `SELECT s.id, s.hostname, s.canonical_url, s.label, s.verification_status, s.created_at,
-            s.verification_token, s.verification_method, s.verified_at,
-            i.status AS gsc_status, i.external_account_ref AS gsc_property
+            s.verification_method, s.verified_at,
+            CASE WHEN ? = 'viewer' THEN NULL ELSE s.verification_token END AS verification_token,
+            i.status AS gsc_status, i.external_account_ref AS gsc_property, i.last_synced_at
      FROM sites s
      LEFT JOIN integrations i
        ON i.site_id = s.id AND i.workspace_id = s.workspace_id
       AND i.provider = 'google-search-console'
      WHERE s.workspace_id = ?
      ORDER BY s.created_at DESC`
-  ).bind(workspaceId).all<SiteSummary>();
+  ).bind(membership.role, workspaceId).all<SiteSummary>();
   return c.json({ sites: sites.results ?? [] });
 });
 
@@ -943,6 +944,15 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
     return c.json({ error: "gsc_property_not_selected", message: "Select a Search Console property before syncing performance data." }, 409);
   }
 
+  const recentRun = await db.prepare(
+    `SELECT id FROM gsc_sync_runs
+     WHERE site_id = ? AND created_at >= datetime('now', '-5 minutes')
+     LIMIT 1`
+  ).bind(siteId).first<{ id: string }>();
+  if (recentRun) {
+    return c.json({ error: "gsc_sync_rate_limited", message: "A Search Console sync already ran for this website in the last five minutes. Retry later." }, 429);
+  }
+
   const syncRunId = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO gsc_sync_runs
@@ -1026,6 +1036,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
       rows
     }, 201);
   } catch {
+    await db.prepare("DELETE FROM gsc_performance_rows WHERE sync_run_id = ?").bind(syncRunId).run();
     await db.prepare(
       "UPDATE gsc_sync_runs SET status = 'failed', error_code = 'sync_storage_error', completed_at = datetime('now') WHERE id = ?"
     ).bind(syncRunId).run();
