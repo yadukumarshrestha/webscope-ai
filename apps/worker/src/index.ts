@@ -49,6 +49,7 @@ type SiteSummary = {
   verification_token: string | null;
   verification_method: string;
   verified_at: string | null;
+  last_synced_at: string | null;
 };
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
