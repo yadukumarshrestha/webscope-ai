@@ -756,7 +756,7 @@ app.get("/api/v1/oauth/google/callback", async (c) => {
     };
     if (!tokenResponse.ok || !tokenData.access_token) return dashboardRedirect(c, "token_exchange_failed", siteId, pending.workspace_id);
     const requiredScope = "https://www.googleapis.com/auth/webmasters.readonly";
-    if (tokenData.scope && !tokenData.scope.split(/\\s+/).includes(requiredScope)) {
+    if (tokenData.scope && !tokenData.scope.split(/\s+/).includes(requiredScope)) {
       return dashboardRedirect(c, "scope_missing", siteId, pending.workspace_id);
     }
 
@@ -864,7 +864,7 @@ type GscSyncRow = {
 };
 
 function isValidCalendarDate(value: string): boolean {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
