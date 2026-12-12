@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Activity, ArrowUpRight, Bot, CheckCircle2, CircleAlert, ExternalLink,
-  Globe2, Gauge, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search,
-  ShieldCheck, Sparkles, X
+  FileText, Globe2, Gauge, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search,
+  ShieldCheck, Sparkles, Upload, X
 } from "lucide-react";
+import { analyzeHtmlSnapshot, normalizePublicSiteUrl, type AuditFinding } from "@webscope/core";
 
 type User = { id: string; email: string; displayName: string };
 type Workspace = { id: string; name: string; role: "owner" | "admin" | "analyst" | "viewer" };
@@ -100,6 +101,10 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [auditPageUrl, setAuditPageUrl] = useState("");
+  const [auditFileName, setAuditFileName] = useState("");
+  const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([]);
+  const [auditFileBusy, setAuditFileBusy] = useState(false);
 
   const selectedWorkspace = useMemo(
     () => workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? null,
@@ -188,6 +193,30 @@ export default function Home() {
     if (authState === "ready" && selectedWorkspaceId) void loadSites(selectedWorkspaceId);
     else setSites([]);
   }, [authState, selectedWorkspaceId, loadSites]);
+
+  const analyzeLocalHtmlFile = async (file?: File) => {
+    if (!file) return;
+    setErrorMessage("");
+    setMessage("");
+    setAuditFileBusy(true);
+    try {
+      if (!/\\.html?$/i.test(file.name)) throw new Error("Choose an .html or .htm file.");
+      if (file.size > 512 * 1024) throw new Error("The HTML file must be 512 KiB or smaller.");
+      if (!auditPageUrl.trim()) throw new Error("Enter the page URL represented by this HTML file.");
+      normalizePublicSiteUrl(auditPageUrl.trim());
+      const pageUrl = new URL(auditPageUrl.trim().includes("://") ? auditPageUrl.trim() : `https://${auditPageUrl.trim()}`).toString();
+      const html = await file.text();
+      const findings = analyzeHtmlSnapshot({ html, pageUrl });
+      setAuditFileName(file.name);
+      setAuditFindings(findings);
+      setMessage(`Local audit complete: ${findings.length} finding(s). The file stayed in this browser and was not uploaded.`);
+    } catch (error) {
+      setAuditFindings([]);
+      setErrorMessage(error instanceof Error ? error.message : "Could not analyze the HTML file.");
+    } finally {
+      setAuditFileBusy(false);
+    }
+  };
 
   const beginAccessLogin = () => {
     // A top-level navigation is required so Cloudflare Access can complete its login redirect.
@@ -635,6 +664,53 @@ export default function Home() {
             }
           </div>
         )}
+
+        <section className="audit-lab" id="technical-audit">
+          <div className="audit-lab-header">
+            <div>
+              <span className="eyebrow">TECHNICAL SEO · LOCAL SNAPSHOT</span>
+              <h2>Inspect an HTML page</h2>
+              <p>Analyze an exported HTML file in this browser. The file is not uploaded and no request is sent to the website.</p>
+            </div>
+            <div className="audit-lab-icon"><FileText size={20}/></div>
+          </div>
+          <div className="audit-input-grid">
+            <div className="form-field">
+              <label htmlFor="audit-page-url">Page URL represented by the file</label>
+              <input id="audit-page-url" type="url" value={auditPageUrl} onChange={(event) => setAuditPageUrl(event.target.value)} placeholder="https://example.com/page" maxLength={2048}/>
+            </div>
+            <label className="audit-file-picker" htmlFor="audit-html-file">
+              <input id="audit-html-file" type="file" accept=".html,.htm,text/html" disabled={auditFileBusy} onChange={(event) => { void analyzeLocalHtmlFile(event.target.files?.[0]); event.currentTarget.value = ""; }}/>
+              {auditFileBusy ? <LoaderCircle className="spin" size={17}/> : <Upload size={17}/>}
+              <span>{auditFileBusy ? "Analyzing file…" : "Choose HTML file"}</span>
+            </label>
+          </div>
+          <p className="audit-privacy-note"><ShieldCheck size={13}/> Browser-only analysis · Maximum 512 KiB · No live crawling · No website changes</p>
+          {auditFileName && (
+            <div className="audit-result">
+              <div className="audit-result-summary">
+                <div><strong>{auditFileName}</strong><span>{auditFindings.length} finding(s) · analyzed locally</span></div>
+                <span className={auditFindings.length === 0 ? "audit-clean" : "audit-count"}>{auditFindings.length === 0 ? "No detected issues" : `${auditFindings.length} findings`}</span>
+              </div>
+              {auditFindings.length === 0 ? (
+                <div className="audit-empty"><CheckCircle2 size={17}/> No issues were detected by the current rules. This is not a guarantee of full SEO or rich-result eligibility.</div>
+              ) : (
+                <div className="audit-findings">
+                  {auditFindings.map((finding) => (
+                    <article className="audit-finding" key={finding.ruleId}>
+                      <div className="audit-finding-top">
+                        <strong>{finding.title}</strong>
+                        <span className={`severity severity-${finding.severity}`}>{finding.severity}</span>
+                      </div>
+                      <p>{finding.recommendation}</p>
+                      <code>{finding.ruleId}</code>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
         <section className="section-head modules-head" id="modules"><div><span className="eyebrow">INTELLIGENCE SUITE</span><h2>Explore the modules</h2><p>Focused tools that work together, not ten always-on servers.</p></div><span className="module-count">04 MODULES</span></section>
         <div className="module-grid">{modules.map(({name,detail,icon:Icon,status}) => <article className="module-card" key={name}><div className="module-icon"><Icon size={19}/></div><span className="module-state">{status}</span><h3>{name}</h3><p>{detail}</p><ArrowUpRight className="card-arrow" size={17}/></article>)}</div>
