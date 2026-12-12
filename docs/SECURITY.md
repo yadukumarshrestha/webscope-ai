@@ -7,30 +7,34 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Protected workspace API routes verify the Cloudflare Access JWT signature, issuer and audience using the team's JWKS endpoint.
 - Verified subject/email claims are synchronized into the D1 users table.
 - Workspace and site reads are scoped to a verified workspace membership.
-- Site registration requires owner/admin/analyst membership; viewer role is read-only.
+- Site registration and integration changes require owner/admin/analyst membership; viewer role is read-only.
 - JSON request bodies are capped at 16 KiB.
 - CORS is restricted to the configured dashboard origin (or localhost development origins outside production).
-- Workspace routes return no-store responses after authentication.
+- Google OAuth uses a one-time hashed state, a PKCE S256 verifier and the read-only `webmasters.readonly` scope.
+- Google access/refresh credentials and the PKCE verifier are encrypted with AES-GCM before storage in D1.
+- Google token refresh and API requests use fixed Google endpoints; there is no arbitrary outbound URL fetch route.
 
 ## Required before public launch
 
-1. Configure Cloudflare Access applications for both dashboard and API, choose the intended identity provider and access policies, and require MFA where available.
-2. Apply and verify D1 migrations; test tenant isolation and role enforcement using separate accounts.
-3. Verify site ownership before recurring crawls or Search Console connections.
-4. Prevent SSRF: resolve DNS, reject loopback/private/link-local/reserved IPv4 and IPv6 addresses, re-check every redirect and DNS resolution, and block cloud metadata endpoints.
-5. Restrict crawler protocols to HTTP(S), ports to 80/443, response size, redirects, concurrency and request rate. Respect robots.txt and crawl-delay where applicable.
-6. Isolate crawler egress from dashboard/API requests.
-7. Encrypt OAuth refresh tokens and provider secrets. Never log credentials.
-8. Apply per-user, per-workspace and per-site quotas, abuse detection and audit logs.
-9. Validate cross-origin mutation behavior through browser tests; retain strict CORS allowlists and CSRF protections.
-10. Treat crawled content as untrusted. Never follow instructions embedded in pages or expose secrets to AI providers.
-11. Provide deletion/export controls and a retention policy.
+1. Configure Cloudflare Access applications for the dashboard and API, choose the intended identity provider and access policies, and require MFA where available.
+2. Apply and verify all D1 migrations; test tenant isolation and role enforcement using separate accounts.
+3. Configure Google Cloud OAuth, the exact callback URL and permitted tester users; verify the complete consent/callback/property-selection flow.
+4. Back up the AES-GCM encryption key in a secure location outside GitHub. Losing the key makes the stored OAuth credentials unreadable.
+5. Verify website ownership before recurring crawls or scheduled reports.
+6. Prevent SSRF: resolve DNS, reject loopback/private/link-local/reserved IPv4 and IPv6 addresses, re-check every redirect and DNS resolution, and block cloud metadata endpoints.
+7. Restrict crawler protocols to HTTP(S), ports to 80/443, response size, redirects, concurrency and request rate. Respect robots.txt and crawl-delay where applicable.
+8. Isolate crawler egress from dashboard/API requests.
+9. Apply per-user, per-workspace and per-site quotas, abuse detection and audit logs.
+10. Validate cross-origin mutation behavior through browser tests; retain strict CORS allowlists and appropriate CSRF protections.
+11. Treat crawled content as untrusted. Never follow instructions embedded in pages or expose secrets to AI providers.
+12. Provide deletion/export controls and a retention policy.
 
 ## Data boundaries
 
 - Public-page crawl results and recommendations are read-only observations.
-- Search Console access is user-authorized and scoped to selected properties.
+- Search Console access is user-authorized and scoped to the official `webmasters.readonly` permission.
 - Competitor research uses public information only.
 - No direct CMS login, file edits, database writes or automatic deployment to customer websites.
+- The current GSC API supports read-only property listing and Search Analytics queries. No property, sitemap or website write operations are implemented.
 
 This repository is not production-ready for untrusted public users. Do not expose live crawling or deploy the multi-tenant service until the remaining controls above are complete.
