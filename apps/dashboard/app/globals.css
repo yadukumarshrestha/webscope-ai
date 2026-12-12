@@ -362,3 +362,6 @@
 .invite-accept-success{display:flex;align-items:flex-start;gap:8px;padding:12px;border:1px solid #d5ebde;background:#f1faf4;border-radius:8px;color:#2d7d59;font-size:11px;line-height:1.5;margin-bottom:15px}
 .invite-back-link{display:inline-flex;margin-top:15px;color:#087b73;font-size:10px;font-weight:700;text-decoration:none}
 @media(max-width:520px){.invite-accept-card{padding:22px 18px}}
+
+.governance-header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:760px){.governance-header-actions{justify-content:flex-end}}
