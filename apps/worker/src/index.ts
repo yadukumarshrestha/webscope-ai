@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
-import { isRelatedSearchConsoleProperty } from "./gsc-utils";
+import { isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
 
 type Bindings = {
   DB?: D1Database;
@@ -863,12 +863,6 @@ type GscSyncRow = {
   position?: number;
 };
 
-function isValidCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
 // A sync stores a bounded point-in-time snapshot inside WebScope's own D1 database.
 // It only reads the selected property from Google Search Console.
 app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => {
@@ -890,7 +884,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
   const latestLikelyCompleteDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const oldestAllowedDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-  if (!isValidCalendarDate(startDate) || !isValidCalendarDate(endDate) ||
+  if (!isValidGscDate(startDate) || !isValidGscDate(endDate) ||
       startDate > endDate || startDate < oldestAllowedDate ||
       endDate > latestLikelyCompleteDate || !allowedDimensions.includes(dimension)) {
     return c.json({
