@@ -9,3 +9,4 @@ TOKEN_ENCRYPTION_KEY=
 CLOUDFLARE_ACCOUNT_ID=
 # Keep this blank in source control. For local use, set with Wrangler secret or copy a local-only value to .dev.vars.
 BROWSER_RUN_API_TOKEN=
+ENABLE_LIVE_CRAWLER=false
