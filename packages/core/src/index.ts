@@ -99,13 +99,13 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
   }
 
 
-  const robotsTags = [...html.matchAll(/<meta\\b[^>]*>/gi)]
+  const robotsTags = [...html.matchAll(/<meta\b[^>]*>/gi)]
     .filter(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "robots");
   if (robotsTags.length > 1) {
     add("ROBOTS_META_MULTIPLE", "medium", "Multiple robots meta tags found", { count: robotsTags.length }, "Review conflicting robots directives and keep one clear instruction.");
   }
   const robotsContent = robotsTags.length === 1 ? (firstAttribute(robotsTags[0][0], "content") ?? "").toLowerCase() : "";
-  const robotDirectives = robotsContent.split(/[\\s,]+/).filter(Boolean);
+  const robotDirectives = robotsContent.split(/[\s,]+/).filter(Boolean);
   if (robotDirectives.includes("noindex") || robotDirectives.includes("none")) {
     add("ROBOTS_NOINDEX", "high", "Page instructs search engines not to index it", { directives: robotDirectives }, "Remove noindex only when this page is intended to appear in search results.");
   }
@@ -113,7 +113,7 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
     add("ROBOTS_NOFOLLOW", "low", "Page instructs search engines not to follow links", { directives: robotDirectives }, "Review the nofollow directive if search engines should discover links on this page.");
   }
 
-  const jsonLdScripts = [...html.matchAll(/<script\\b[^>]*type\\s*=\\s*(?:"application\\/ld\\+json"|'application\\/ld\\+json')[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)];
+  const jsonLdScripts = [...html.matchAll(/<script\b[^>]*type\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json')[^>]*>([\s\S]*?)<\/script\s*>/gi)];
   if (jsonLdScripts.length === 0) {
     add("STRUCTURED_DATA_MISSING", "low", "No JSON-LD structured data found", {}, "Consider adding relevant, accurate structured data where it describes visible page content.");
   } else {
@@ -132,7 +132,7 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
     });
   }
 
-  const ogTags = [...html.matchAll(/<meta\\b[^>]*>/gi)].filter(([tag]) =>
+  const ogTags = [...html.matchAll(/<meta\b[^>]*>/gi)].filter(([tag]) =>
     ["og:title", "og:description"].includes((firstAttribute(tag, "property") ?? "").toLowerCase())
   );
   const ogTitle = ogTags.some(([tag]) => (firstAttribute(tag, "property") ?? "").toLowerCase() === "og:title" && !!firstAttribute(tag, "content")?.trim());
@@ -141,7 +141,7 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
     add("OPEN_GRAPH_INCOMPLETE", "info", "Open Graph social metadata is incomplete", { hasTitle: ogTitle, hasDescription: ogDescription }, "Add accurate og:title and og:description metadata to improve social link previews.");
   }
 
-  const viewportTag = [...html.matchAll(/<meta\\b[^>]*>/gi)].find(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "viewport");
+  const viewportTag = [...html.matchAll(/<meta\b[^>]*>/gi)].find(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "viewport");
   if (viewportTag) {
     const viewportContent = (firstAttribute(viewportTag[0], "content") ?? "").toLowerCase();
     if (!viewportContent.includes("width=device-width")) {
