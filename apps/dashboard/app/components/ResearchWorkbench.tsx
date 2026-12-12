@@ -10,6 +10,33 @@ type Observation = { id: string; platform: string; prompt_text: string; result_s
 type Recommendation = { id: string; title: string; category: string; priority: string; status: string; recommendation: string };
 type Agent = { key: string; name: string; description: string };
 type AgentRun = { id: string; agent_key: string; status: string; created_at: string };
+type UrlInspection = {
+  id: string;
+  inspection_url: string;
+  verdict: string | null;
+  coverage_state: string | null;
+  indexing_state: string | null;
+  page_fetch_state: string | null;
+  robots_txt_state: string | null;
+  last_crawl_time: string | null;
+  error_code: string | null;
+  created_at: string;
+};
+type InspectionResult = {
+  id: string;
+  url: string;
+  index_status: {
+    verdict: string;
+    coverage_state: string | null;
+    indexing_state: string | null;
+    robots_txt_state: string | null;
+    page_fetch_state: string | null;
+    google_canonical: string | null;
+    user_canonical: string | null;
+    last_crawl_time: string | null;
+  };
+  inspected_version: "indexed_version_only";
+};
 type Props = { workspaceId: string; sites: Site[]; role: "owner" | "admin" | "analyst" | "viewer" | undefined };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim().replace(/\/$/, "");
@@ -67,13 +94,14 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
     setLoading(true);
     setError("");
     try {
-      const [keywordData, competitorData, visibilityData, recommendationData, agentData, runData] = await Promise.all([
+      const [keywordData, competitorData, visibilityData, recommendationData, agentData, runData, inspectionData] = await Promise.all([
         api<{ keywords: Keyword[] }>(`${prefix}/keywords`),
         api<{ competitors: Competitor[] }>(`${prefix}/competitors`),
         api<{ observations: Observation[] }>(`${prefix}/visibility-observations`),
         api<{ recommendations: Recommendation[] }>(`${prefix}/recommendations`),
         api<{ agents: Agent[] }>(`${prefix}/agents`),
-        api<{ runs: AgentRun[] }>(`${prefix}/agents/runs`)
+        api<{ runs: AgentRun[] }>(`${prefix}/agents/runs`),
+        api<{ inspections: UrlInspection[] }>(`${prefix}/url-inspections`)
       ]);
       setKeywords(keywordData.keywords);
       setCompetitors(competitorData.competitors);
@@ -81,6 +109,7 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
       setRecommendations(recommendationData.recommendations);
       setAgents(agentData.agents);
       setRuns(runData.runs);
+      setInspections(inspectionData.inspections);
       if (agentData.agents.length && !agentData.agents.some((agent) => agent.key === agentKey)) setAgentKey(agentData.agents[0].key);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load the research workspace.");
@@ -136,6 +165,15 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
     setAnswerExcerpt("");
     setEvidenceUrl("");
   }, "Sampled GEO/AEO observation saved with evidence status.");
+
+  const inspectUrl = () => perform(async () => {
+    const response = await api<{ inspection: InspectionResult }>(
+      `${prefix}/url-inspections`,
+      { method: "POST", body: JSON.stringify({ url: inspectionUrl.trim(), language_code: "en-US" }) }
+    );
+    setLatestInspection(response.inspection);
+    setInspectionUrl("");
+  }, "Google returned the latest indexed-version inspection for this URL. This is not a live test or indexing request.");
 
   const createDraft = () => perform(async () => {
     await api(`${prefix}/recommendations`, {
@@ -226,6 +264,33 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
             <div className="research-list">{observations.slice(0, 5).map((item) => (
               <div className="research-list-row" key={item.id}><span>{item.platform} · {item.result_status}<small>{item.prompt_text}</small></span><span className="site-muted">Manual sample</span></div>
             ))}{!observations.length && <p className="site-muted">No observations recorded.</p>}</div>
+          </article>
+
+          <article className="workbench-card">
+            <div className="workbench-card-heading"><Search size={16}/><strong>Google URL Inspection</strong></div>
+            <div className="workbench-form vertical-form">
+              <input value={inspectionUrl} onChange={(event) => setInspectionUrl(event.target.value)} placeholder="https://example.com/page"/>
+              <button className="primary-small" disabled={!canEdit || busy || !inspectionUrl.trim()} onClick={() => void inspectUrl()}><Search size={13}/> Inspect indexed URL</button>
+            </div>
+            {latestInspection && (
+              <div className="inspection-result">
+                <strong>{latestInspection.index_status.verdict}</strong>
+                <span>{latestInspection.index_status.coverage_state || "Coverage detail unavailable"}</span>
+                <span>Indexing: {latestInspection.index_status.indexing_state || "Unknown"}</span>
+                <span>Robots: {latestInspection.index_status.robots_txt_state || "Unknown"} · Fetch: {latestInspection.index_status.page_fetch_state || "Unknown"}</span>
+                <span>Last crawl: {latestInspection.index_status.last_crawl_time || "Not reported"}</span>
+                {latestInspection.index_status.google_canonical && <span>Google canonical: {latestInspection.index_status.google_canonical}</span>}
+              </div>
+            )}
+            <div className="research-list">
+              {inspections.slice(0, 8).map((item) => (
+                <div className="research-list-row" key={item.id}>
+                  <span>{item.inspection_url}<small>{item.verdict || item.error_code || "No result"} · {item.created_at}</small></span>
+                </div>
+              ))}
+              {!inspections.length && <p className="site-muted">No URL inspection history. Requires a connected Search Console property.</p>}
+            </div>
+            <p className="audit-privacy-note">Indexed version only · 20 inspections/site/day WebScope cap · No live test, re-index request or sitemap submission.</p>
           </article>
 
           <article className="workbench-card">
