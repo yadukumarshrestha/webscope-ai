@@ -8,6 +8,7 @@
 - [x] DNS TXT ownership challenge and verification endpoint with per-site retry limit.
 - [x] Email-bound, seven-day, one-time workspace invitations; accept/revoke and role management.
 - [x] Append-only workspace security audit events with a 365-day minimum retention guard.
+- [x] Owner/admin workspace JSON export with secrets redacted and bounded row limits.
 - [ ] Account-level export/deletion, invitation email delivery and external security assessment.
 
 ## Phase 2 — Technical SEO
