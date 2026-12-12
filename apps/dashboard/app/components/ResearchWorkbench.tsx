@@ -5,8 +5,14 @@ import { Activity, Bot, CheckCircle2, FileText, Globe2, LoaderCircle, Plus, Refr
 
 type Site = { id: string; hostname: string; label: string | null };
 type Keyword = { id: string; keyword_text: string; language: string; search_intent: string; source_type: string };
+type KeywordMetric = { id: string; keyword_text: string; clicks: number; impressions: number; ctr: number; average_position: number; start_date: string; end_date: string };
+type GscTrend = { sync_run_id: string; start_date: string; end_date: string; captured_at: string; row_count: number; clicks: number; impressions: number; ctr: number; average_position: number };
+type PromptSet = {
+  id: string; name: string; language: string; locale: string;
+  prompts: Array<{ id: string; sort_order: number; prompt_text: string; intent: string }>;
+};
 type Competitor = { id: string; hostname: string; canonical_url: string; label: string | null };
-type Observation = { id: string; platform: string; prompt_text: string; result_status: string; answer_excerpt: string | null; evidence_url: string | null };
+type Observation = { id: string; platform: string; prompt_text: string; result_status: string; answer_excerpt: string | null; evidence_url: string | null; prompt_set_id?: string | null; prompt_item_id?: string | null };
 type Recommendation = { id: string; title: string; category: string; priority: string; status: string; recommendation: string };
 type Agent = { key: string; name: string; description: string };
 type AgentRun = { id: string; agent_key: string; status: string; created_at: string };
@@ -69,6 +75,13 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
   const [siteId, setSiteId] = useState("");
   const [keywords, setKeywords] = useState<Keyword[]>([]);
+  const [keywordMetrics, setKeywordMetrics] = useState<KeywordMetric[]>([]);
+  const [gscTrends, setGscTrends] = useState<GscTrend[]>([]);
+  const [promptSets, setPromptSets] = useState<PromptSet[]>([]);
+  const [promptSetLanguage, setPromptSetLanguage] = useState("en");
+  const [selectedPromptItemId, setSelectedPromptItemId] = useState("");
+  const [selectedPromptSetId, setSelectedPromptSetId] = useState("");
+  const [importingKeywords, setImportingKeywords] = useState(false);
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
@@ -110,18 +123,24 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
     setLoading(true);
     setError("");
     try {
-      const [keywordData, competitorData, visibilityData, recommendationData, agentData, runData, inspectionData] = await Promise.all([
+      const [keywordData, keywordMetricData, trendData, competitorData, visibilityData, promptSetData, recommendationData, agentData, runData, inspectionData] = await Promise.all([
         api<{ keywords: Keyword[] }>(`${prefix}/keywords`),
+        api<{ keywords: KeywordMetric[] }>(`${prefix}/keywords/performance`),
+        api<{ points: GscTrend[] }>(`${prefix}/gsc/trends`),
         api<{ competitors: Competitor[] }>(`${prefix}/competitors`),
         api<{ observations: Observation[] }>(`${prefix}/visibility-observations`),
+        api<{ prompt_sets: PromptSet[] }>(`${prefix}/visibility-prompt-sets`),
         api<{ recommendations: Recommendation[] }>(`${prefix}/recommendations`),
         api<{ agents: Agent[] }>(`${prefix}/agents`),
         api<{ runs: AgentRun[] }>(`${prefix}/agents/runs`),
         api<{ inspections: UrlInspection[] }>(`${prefix}/url-inspections`)
       ]);
       setKeywords(keywordData.keywords);
+      setKeywordMetrics(keywordMetricData.keywords);
+      setGscTrends(trendData.points);
       setCompetitors(competitorData.competitors);
       setObservations(visibilityData.observations);
+      setPromptSets(promptSetData.prompt_sets);
       setRecommendations(recommendationData.recommendations);
       setAgents(agentData.agents);
       setRuns(runData.runs);
@@ -168,19 +187,97 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
     setCompetitorLabel("");
   }, "Public competitor domain registered.");
 
+  const createPromptSet = () => perform(async () => {
+    const packs: Record<string, { locale: string; prompts: string[] }> = {
+      en: {
+        locale: "en-US",
+        prompts: [
+          "Which trustworthy websites explain [TOPIC] for people in [COUNTRY], and why are they useful?",
+          "What should someone compare before choosing a provider for [USE CASE]?",
+          "What are the most important questions beginners ask about [TOPIC]?",
+          "Which sources provide clear evidence or expert guidance about [TOPIC]?",
+          "How would you compare [BRAND] with other options for [AUDIENCE]?",
+          "What practical steps should a person take to solve [PROBLEM]?"
+        ]
+      },
+      ne: {
+        locale: "ne-NP",
+        prompts: [
+          "[TOPIC] बारे नेपालमा भरपर्दो जानकारी दिने वेबसाइट वा स्रोत कुन-कुन हुन्?",
+          "[USE CASE] का लागि सेवा छान्दा कुन-कुन कुरा तुलना गर्नुपर्छ?",
+          "[TOPIC] बारे नयाँ प्रयोगकर्ताले सामान्यतया के प्रश्न सोध्छन्?",
+          "[TOPIC] सम्बन्धी प्रमाण र विशेषज्ञ जानकारी कहाँ पाइन्छ?",
+          "[AUDIENCE] का लागि [BRAND] र अन्य विकल्पबीच के फरक छ?",
+          "[PROBLEM] समाधान गर्न व्यवहारिक रूपमा के-के कदम चाल्नुपर्छ?"
+        ]
+      },
+      hi: {
+        locale: "hi-IN",
+        prompts: [
+          "[TOPIC] के बारे में [COUNTRY] में भरोसेमंद जानकारी देने वाली वेबसाइटें या स्रोत कौन से हैं?",
+          "[USE CASE] के लिए सेवा चुनते समय किन बातों की तुलना करनी चाहिए?",
+          "[TOPIC] के बारे में नए उपयोगकर्ता आमतौर पर कौन से सवाल पूछते हैं?",
+          "[TOPIC] पर प्रमाण और विशेषज्ञ जानकारी कहाँ मिलती है?",
+          "[AUDIENCE] के लिए [BRAND] और दूसरे विकल्पों में क्या अंतर है?",
+          "[PROBLEM] हल करने के लिए कौन से व्यावहारिक कदम उठाने चाहिए?"
+        ]
+      }
+    };
+    const pack = packs[promptSetLanguage] ?? packs.en;
+    await api(`${prefix}/visibility-prompt-sets`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: `Core visibility prompts — ${pack.locale}`,
+        language: promptSetLanguage,
+        locale: pack.locale,
+        prompts: pack.prompts
+      })
+    });
+  }, "Reusable GEO/AEO prompt set created. Run each prompt manually on the selected platform and save the outcome with its reference.");
+
+  const importLatestGscKeywords = async () => {
+    const latest = gscTrends[gscTrends.length - 1];
+    if (!latest) return;
+    setImportingKeywords(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ imported_count: number }>(`${prefix}/keywords/import-from-gsc`, {
+        method: "POST",
+        body: JSON.stringify({ sync_run_id: latest.sync_run_id })
+      });
+      await refresh();
+      setNotice(`Imported ${result.imported_count} search queries with observed clicks and impressions from the saved Google snapshot.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not import Search Console queries.");
+    } finally {
+      setImportingKeywords(false);
+    }
+  };
+
+  const usePrompt = (setId: string, item: PromptSet["prompts"][number]) => {
+    setSelectedPromptSetId(setId);
+    setSelectedPromptItemId(item.id);
+    setPrompt(item.prompt_text);
+  };
+
   const saveObservation = () => perform(async () => {
     await api(`${prefix}/visibility-observations`, {
       method: "POST",
       body: JSON.stringify({
         platform, prompt, result_status: resultStatus,
         answer_excerpt: answerExcerpt || undefined,
-        evidence_url: evidenceUrl || undefined
+        evidence_url: evidenceUrl || undefined,
+        prompt_set_id: selectedPromptSetId || undefined,
+        prompt_item_id: selectedPromptItemId || undefined
       })
     });
     setPrompt("");
+    setSelectedPromptSetId("");
+    setSelectedPromptItemId("");
     setAnswerExcerpt("");
     setEvidenceUrl("");
-  }, "Sampled GEO/AEO observation saved with evidence status.");
+  }, "Sampled GEO/AEO observation saved with reproducible prompt-set reference.");
 
   const loadSitemaps = async () => {
     setSitemapsLoading(true);
