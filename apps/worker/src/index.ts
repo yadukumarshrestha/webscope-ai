@@ -755,6 +755,10 @@ app.get("/api/v1/oauth/google/callback", async (c) => {
       scope?: string;
     };
     if (!tokenResponse.ok || !tokenData.access_token) return dashboardRedirect(c, "token_exchange_failed", siteId, pending.workspace_id);
+    const requiredScope = "https://www.googleapis.com/auth/webmasters.readonly";
+    if (tokenData.scope && !tokenData.scope.split(/\\s+/).includes(requiredScope)) {
+      return dashboardRedirect(c, "scope_missing", siteId, pending.workspace_id);
+    }
 
     const existing = await loadGscIntegration(db, pending.workspace_id, siteId);
     let previousRefreshToken: string | undefined;
