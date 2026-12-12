@@ -42,7 +42,7 @@ Copy `.env.example` for the dashboard and `apps/worker/.dev.vars.example` to `ap
 - Optional object storage: Cloudflare R2.
 - Optional browser research: provider adapter, disabled until explicitly configured.
 
-See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Google Search Console](docs/GOOGLE-SEARCH-CONSOLE.md), [Technical SEO Engine](docs/TECHNICAL-SEO-ENGINE.md), and [Security](docs/SECURITY.md).
+See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Google Search Console](docs/GOOGLE-SEARCH-CONSOLE.md), [Site Ownership Verification](docs/SITE-OWNERSHIP-VERIFICATION.md), [Cloudflare Deployment](docs/CLOUDFLARE-DEPLOYMENT.md), [Technical SEO Engine](docs/TECHNICAL-SEO-ENGINE.md), and [Security](docs/SECURITY.md).
 
 ## Current status
 
