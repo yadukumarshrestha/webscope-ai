@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import app from "./index";
+import { app } from "./index";
 import { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
 
 describe("Worker API security boundary", () => {
