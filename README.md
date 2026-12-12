@@ -58,6 +58,7 @@ Implemented in the repository:
 - Optional Cloudflare Browser Run async crawl adapter for verified sites, robots-aware sitemap/link discovery, crawl job history and stored page-level findings.
 - Browser Run limits: maximum 10 pages per audit, three jobs per rolling day and one audit per site every six hours.
 - Google URL Inspection read-only API, inspection history and per-site request quota.
+- Daily D1-backed GSC query snapshots via a 01:00 UTC Cron Trigger, capped to 15 sites/trigger and sharing the four-run daily site quota.
 - Keyword Lab manual entries with heuristic intent; source attribution is saved and search volume is not fabricated.
 - Public competitor domain registry (registration only, not automated benchmarking).
 - Manual sampled GEO/AEO observations with explicit observed / not observed / not tested labels.
@@ -67,7 +68,7 @@ Implemented in the repository:
 - Responsive dashboard flow for Access sign-in, workspace setup and site registration.
 - Google Search Console read-only OAuth flow using state + PKCE.
 - AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
-- Search Console property listing/selection, on-demand Search Analytics queries and saved report snapshots.
+- Search Console property listing/selection, on-demand Search Analytics queries, saved report snapshots and daily scheduled sync.
 - GSC sync history with 5-minute cooldown, four-run daily cap, 1,000-row snapshot limit and 90-day retention.
 - Dashboard static export configuration for Cloudflare Pages; API remains a separate Worker.
 - Dashboard property picker, saved query reports and local HTML snapshot audit panel.
