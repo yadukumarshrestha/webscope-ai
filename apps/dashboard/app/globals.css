@@ -85,3 +85,22 @@
 .gsc-table th:not(:first-child),.gsc-table td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 .gsc-table td:first-child{max-width:280px;overflow-wrap:anywhere;color:#253848}
 @media(max-width:700px){.gsc-report{padding:13px 10px}.gsc-report-heading span{font-size:9px}}
+
+.site-badge-verified{background:#edf8f2;color:#227b58}
+.site-badge-verified span{background:#24a36e}
+.ownership-panel{display:grid;gap:9px;padding:13px 17px;background:#f8fbfc;border-top:1px solid var(--line)}
+.ownership-heading{display:flex;align-items:center;gap:7px;color:#315e5a}
+.ownership-heading strong{font:700 11px Manrope,sans-serif}
+.ownership-panel>p{font-size:10px;line-height:1.5;color:#83919e;margin:0}
+.dns-records{display:grid;gap:8px;max-width:640px}
+.dns-record{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e5ebef;border-radius:8px;padding:9px 10px}
+.dns-record>div{display:grid;gap:5px;min-width:0;flex:1}
+.dns-record label{font-size:9px;font-weight:700;color:#8a97a4;text-transform:uppercase;letter-spacing:.7px}
+.dns-record code{font-size:10px;color:#2e5961;overflow-wrap:anywhere}
+.dns-record .icon-button{width:auto;height:28px;padding:0 8px;font-size:9px}
+.ownership-panel .primary-small{justify-self:start;margin:0}
+@media(max-width:700px){
+ .ownership-panel{padding:12px}
+ .dns-record{align-items:flex-start}
+ .dns-record code{font-size:9px}
+}
