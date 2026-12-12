@@ -350,6 +350,23 @@ export default function Home() {
     }
   };
 
+  const viewSavedSnapshot = async (siteId: string, syncRunId: string) => {
+    if (!selectedWorkspaceId) return;
+    setLoadingReportFor(siteId);
+    setErrorMessage("");
+    try {
+      const result = await apiRequest<GscReport>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/sync-runs/${encodeURIComponent(syncRunId)}/rows`
+      );
+      setQueryReports((current) => ({ ...current, [siteId]: result }));
+      setMessage("Loaded the saved Search Console snapshot from WebScope storage.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not load the saved report.");
+    } finally {
+      setLoadingReportFor("");
+    }
+  };
+
   const loadQueryReport = async (siteId: string) => {
     if (!selectedWorkspaceId) return;
     const dateAtOffset = (days: number) => {
@@ -558,7 +575,10 @@ export default function Home() {
                         <div className="sync-history">
                           <strong>Recent sync history</strong>
                           {syncHistory[site.id].slice(0, 5).map((run) => (
-                            <span key={run.id}>{run.dimension} · {run.start_date} to {run.end_date} · {run.row_count} rows · {run.status}</span>
+                            <div className="sync-history-row" key={run.id}>
+                              <span>{run.dimension} · {run.start_date} to {run.end_date} · {run.row_count} rows · {run.status}</span>
+                              {run.status === "completed" && <button className="text-link" disabled={loadingReportFor === site.id} onClick={() => void viewSavedSnapshot(site.id, run.id)}>View saved report</button>}
+                            </div>
                           ))}
                         </div>
                       )}
