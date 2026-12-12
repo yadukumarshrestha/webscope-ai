@@ -327,6 +327,10 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
     setAgentResult(response.run);
   }, "Evidence agent completed. It used saved WebScope evidence only and made no paid AI calls.");
 
+  const maxTrendClicks = Math.max(1, ...gscTrends.map((item) => item.clicks));
+  const maxTrendImpressions = Math.max(1, ...gscTrends.map((item) => item.impressions));
+  const latestTrend = gscTrends[gscTrends.length - 1];
+
   return (
     <section className="research-workbench" id="research">
       <div className="workbench-heading">
@@ -347,6 +351,28 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
       {error && <p className="inline-error">{error}</p>}
       {notice && <p className="inline-success"><CheckCircle2 size={13}/>{notice}</p>}
       {!sites.length ? <div className="empty-site">Register a website to use the research workbench.</div> : (
+        <>
+        <article className="gsc-trend-card">
+          <div className="workbench-card-heading"><Activity size={16}/><strong>Search Console trend snapshots</strong></div>
+          <p className="site-muted">Saved Google query-report totals. Each point covers returned query rows only; date ranges may overlap and are not full-property totals.</p>
+          {gscTrends.length ? (
+            <>
+              <div className="gsc-trend-legend"><span><i className="trend-click-dot"/> Clicks</span><span><i className="trend-impression-dot"/> Impressions</span></div>
+              <div className="gsc-trend-list">
+                {gscTrends.map((item) => (
+                  <div className="gsc-trend-row" key={item.sync_run_id}>
+                    <div className="gsc-trend-date"><strong>{item.end_date}</strong><small>{item.row_count} rows</small></div>
+                    <div className="gsc-trend-bars">
+                      <div className="gsc-trend-bar-line"><span className="gsc-trend-bar-clicks" style={{ width: `${Math.max(item.clicks > 0 ? 1 : 0, item.clicks / maxTrendClicks * 100)}%` }}/></div>
+                      <div className="gsc-trend-bar-line"><span className="gsc-trend-bar-impressions" style={{ width: `${Math.max(item.impressions > 0 ? 1 : 0, item.impressions / maxTrendImpressions * 100)}%` }}/></div>
+                    </div>
+                    <div className="gsc-trend-values"><strong>{Math.round(item.clicks).toLocaleString()} clicks</strong><small>{Math.round(item.impressions).toLocaleString()} impressions</small><small>CTR {(item.ctr * 100).toFixed(2)}% · Avg position {item.average_position.toFixed(1)}</small></div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : <p className="site-muted">No completed query snapshots yet. Connect Search Console and choose Sync & save report.</p>}
+        </article>
         <div className="workbench-grid">
           <article className="workbench-card">
             <div className="workbench-card-heading"><Search size={16}/><strong>Keyword Lab</strong></div>
@@ -357,9 +383,21 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
               </select>
               <button className="primary-small" disabled={!canEdit || busy || keyword.trim().length < 2} onClick={() => void addKeyword()}><Plus size={13}/> Add keyword</button>
             </div>
-            <div className="research-list">{keywords.slice(0, 12).map((item) => (
-              <div className="research-list-row" key={item.id}><span>{item.keyword_text}<small>{item.language} · {item.search_intent} · {item.source_type}</small></span><span className="site-muted">Volume unavailable</span></div>
-            ))}{!keywords.length && <p className="site-muted">No keywords saved yet.</p>}</div>
+            <div className="keyword-import-row">
+              <button className="outline-button" disabled={!canEdit || importingKeywords || !latestTrend} onClick={() => void importLatestGscKeywords()}>
+                {importingKeywords ? <LoaderCircle className="spin" size={13}/> : <Activity size={13}/>} Import latest GSC queries
+              </button>
+              <span className="site-muted">{latestTrend ? `Snapshot ${latestTrend.start_date} – ${latestTrend.end_date}` : "Connect Search Console and save a query snapshot first."}</span>
+            </div>
+            <div className="research-list">{keywords.slice(0, 12).map((item) => {
+              const metric = keywordMetrics.find((entry) => entry.id === item.id);
+              return (
+                <div className="research-list-row" key={item.id}>
+                  <span>{item.keyword_text}<small>{item.language} · {item.search_intent} · {item.source_type}</small></span>
+                  <span className="site-muted">{metric ? `${Math.round(metric.clicks)} clicks · ${Math.round(metric.impressions)} impressions · pos ${metric.average_position.toFixed(1)}` : "Volume unavailable"}</span>
+                </div>
+              );
+            })}{!keywords.length && <p className="site-muted">No keywords saved yet.</p>}</div>
           </article>
 
           <article className="workbench-card">
@@ -374,13 +412,36 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
             ))}{!competitors.length && <p className="site-muted">No competitors registered.</p>}</div>
           </article>
 
+          <article className="workbench-card prompt-set-card">
+            <div className="workbench-card-heading"><Sparkles size={16}/><strong>Repeatable GEO / AEO Prompt Sets</strong></div>
+            <p className="site-muted">Create a fixed prompt pack for English, Nepali or Hindi. Run prompts manually on the selected answer engine; save each result as observed, not observed or not tested.</p>
+            <div className="workbench-form">
+              <select aria-label="Prompt language" value={promptSetLanguage} onChange={(event) => setPromptSetLanguage(event.target.value)}>
+                <option value="en">English · en-US</option><option value="ne">Nepali · ne-NP</option><option value="hi">Hindi · hi-IN</option>
+              </select>
+              <button className="primary-small" disabled={!canEdit || busy} onClick={() => void createPromptSet()}><Plus size={13}/> Create standard prompt set</button>
+            </div>
+            <div className="research-list">{promptSets.slice(0, 3).map((set) => (
+              <div className="prompt-set-row" key={set.id}>
+                <strong>{set.name} · {set.locale}</strong>
+                {set.prompts.map((item) => (
+                  <div className="prompt-item-row" key={item.id}>
+                    <span>{item.prompt_text}</span>
+                    <button className="text-link" disabled={!canEdit || busy} onClick={() => usePrompt(set.id, item)}>Use prompt</button>
+                  </div>
+                ))}
+              </div>
+            ))}{!promptSets.length && <p className="site-muted">No prompt sets created for this website.</p>}</div>
+            <p className="audit-privacy-note">Prompt packs are reproducible test protocols, not automated platform scraping or global ranking measurements.</p>
+          </article>
+
           <article className="workbench-card">
             <div className="workbench-card-heading"><Sparkles size={16}/><strong>GEO / AEO Sample Observation</strong></div>
             <div className="workbench-form vertical-form">
               <select value={platform} onChange={(event) => setPlatform(event.target.value)}>
                 <option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option><option value="gemini">Gemini</option><option value="google_ai_overview">Google AI Overview</option><option value="other">Other</option>
               </select>
-              <input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Prompt used for the test"/>
+              <input value={prompt} onChange={(event) => { setPrompt(event.target.value); setSelectedPromptSetId(""); setSelectedPromptItemId(""); }} placeholder="Prompt used for the test"/>
               <select value={resultStatus} onChange={(event) => setResultStatus(event.target.value)}>
                 <option value="observed">Brand/site observed</option><option value="not_observed">Not observed</option><option value="not_tested">Not tested</option>
               </select>
@@ -475,6 +536,8 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
             <p className="audit-privacy-note">Deterministic evidence aggregation · No paid AI calls · Missing sources are reported as needs-data.</p>
           </article>
         </div>
+        </div>
+        </>
       )}
     </section>
   );
