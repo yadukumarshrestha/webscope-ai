@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import { isRelatedSearchConsoleProperty } from "./gsc-utils";
 
 type Bindings = {
   DB?: D1Database;
@@ -320,35 +321,6 @@ async function hasDnsVerificationRecord(hostname: string, token: string): Promis
   } catch {
     return null;
   }
-}
-
-export function getSearchConsolePropertyHostname(propertyUrl: string): string | null {
-  try {
-    if (propertyUrl.startsWith("sc-domain:")) {
-      const rawDomain = propertyUrl.slice("sc-domain:".length).trim();
-      if (!rawDomain || rawDomain.includes("/") || rawDomain.includes(":")) return null;
-      const domain = new URL(`https://${rawDomain}`).hostname.toLowerCase().replace(/\\.$/, "");
-      return domain.includes(".") ? domain : null;
-    }
-    const url = new URL(propertyUrl);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-    const hostname = url.hostname.toLowerCase().replace(/\\.$/, "");
-    return hostname.includes(".") ? hostname : null;
-  } catch {
-    return null;
-  }
-}
-
-export function isRelatedSearchConsoleProperty(siteHostname: string, propertyUrl: string): boolean {
-  const propertyHostname = getSearchConsolePropertyHostname(propertyUrl);
-  const site = siteHostname.toLowerCase().replace(/\\.$/, "");
-  if (!propertyHostname || !site) return false;
-  // URL-prefix properties must match the registered host exactly. A domain
-  // property may cover the registered host or one of its subdomains.
-  if (propertyUrl.startsWith("sc-domain:")) {
-    return propertyHostname === site || site.endsWith(`.${propertyHostname}`);
-  }
-  return propertyHostname === site;
 }
 
 async function listGoogleSearchConsoleProperties(accessToken: string): Promise<GscProperty[] | null> {
