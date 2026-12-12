@@ -887,6 +887,174 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/performance", async (
   });
 });
 
+
+type GscSyncRow = {
+  keys?: string[];
+  clicks?: number;
+  impressions?: number;
+  ctr?: number;
+  position?: number;
+};
+
+function isValidCalendarDate(value: string): boolean {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// A sync stores a bounded point-in-time snapshot inside WebScope's own D1 database.
+// It only reads the selected property from Google Search Console.
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your workspace role cannot sync Search Console data." }, 403);
+  }
+
+  const body = await readJson(c);
+  const startDate = typeof body?.start_date === "string" ? body.start_date : "";
+  const endDate = typeof body?.end_date === "string" ? body.end_date : "";
+  const dimension = typeof body?.dimension === "string" ? body.dimension : "query";
+  const allowedDimensions = ["query", "page", "country", "device", "date"];
+  const latestLikelyCompleteDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const oldestAllowedDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  if (!isValidCalendarDate(startDate) || !isValidCalendarDate(endDate) ||
+      startDate > endDate || startDate < oldestAllowedDate ||
+      endDate > latestLikelyCompleteDate || !allowedDimensions.includes(dimension)) {
+    return c.json({
+      error: "invalid_sync_range",
+      message: "Choose a real calendar date range within the last 90 days and ending at least three days ago."
+    }, 400);
+  }
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
+  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize the Google Search Console account." }, 409);
+  const propertyUrl = token.integration.external_account_ref;
+  if (!propertyUrl) {
+    return c.json({ error: "gsc_property_not_selected", message: "Select a Search Console property before syncing performance data." }, 409);
+  }
+
+  const syncRunId = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO gsc_sync_runs
+      (id, workspace_id, site_id, requested_by, property_url, dimension, start_date, end_date, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running')`
+  ).bind(syncRunId, workspaceId, siteId, identity.id, propertyUrl, dimension, startDate, endDate).run();
+
+  try {
+    const endpoint = new URL(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(propertyUrl)}/searchAnalytics/query`);
+    const providerResponse = await fetch(endpoint.toString(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token.accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify({
+        startDate,
+        endDate,
+        dimensions: [dimension],
+        rowLimit: 1000
+      }),
+      redirect: "error"
+    });
+
+    if (!providerResponse.ok) {
+      await db.prepare(
+        "UPDATE gsc_sync_runs SET status = 'failed', error_code = 'provider_error', completed_at = datetime('now') WHERE id = ?"
+      ).bind(syncRunId).run();
+      return c.json({ error: "gsc_query_failed", message: "Google Search Console could not complete this analytics query." }, 502);
+    }
+
+    const data = await providerResponse.json() as { rows?: GscSyncRow[] };
+    const rows = Array.isArray(data.rows) ? data.rows.slice(0, 1000) : [];
+    for (let offset = 0; offset < rows.length; offset += 100) {
+      const chunk = rows.slice(offset, offset + 100);
+      const statements = await Promise.all(chunk.map(async (row, index) => {
+        const keys = Array.isArray(row.keys) ? row.keys : [];
+        const keysJson = JSON.stringify(keys);
+        const rowKey = await sha256Base64Url(keysJson);
+        return db.prepare(
+          `INSERT INTO gsc_performance_rows
+            (id, sync_run_id, row_key, keys_json, clicks, impressions, ctr, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          `${syncRunId}-${offset + index}`,
+          syncRunId,
+          rowKey,
+          keysJson,
+          Number.isFinite(row.clicks) ? row.clicks : 0,
+          Number.isFinite(row.impressions) ? row.impressions : 0,
+          Number.isFinite(row.ctr) ? row.ctr : 0,
+          Number.isFinite(row.position) ? row.position : 0
+        );
+      }));
+      await db.batch(statements);
+    }
+
+    await db.batch([
+      db.prepare(
+        "UPDATE gsc_sync_runs SET status = 'completed', row_count = ?, completed_at = datetime('now') WHERE id = ?"
+      ).bind(rows.length, syncRunId),
+      db.prepare(
+        "UPDATE integrations SET last_synced_at = datetime('now') WHERE id = ?"
+      ).bind(token.integration.id)
+    ]);
+
+    return c.json({
+      sync_run: {
+        id: syncRunId,
+        status: "completed",
+        source: "Google Search Console API",
+        data_state: "reported_by_google",
+        property: propertyUrl,
+        start_date: startDate,
+        end_date: endDate,
+        dimension,
+        row_count: rows.length,
+        row_limit: 1000
+      },
+      rows
+    }, 201);
+  } catch {
+    await db.prepare(
+      "UPDATE gsc_sync_runs SET status = 'failed', error_code = 'sync_storage_error', completed_at = datetime('now') WHERE id = ?"
+    ).bind(syncRunId).run();
+    return c.json({ error: "gsc_sync_failed", message: "The Search Console report could not be saved. Review the connection and retry." }, 500);
+  }
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const runs = await db.prepare(
+    `SELECT id, property_url, dimension, start_date, end_date, status, row_count, error_code, created_at, completed_at
+     FROM gsc_sync_runs
+     WHERE workspace_id = ? AND site_id = ?
+     ORDER BY created_at DESC
+     LIMIT 20`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ sync_runs: runs.results ?? [] });
+});
+
 app.notFound((c) => c.json({ error: "not_found", message: "The requested API route does not exist." }, 404));
 
 app.onError((error, c) => {
