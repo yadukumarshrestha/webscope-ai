@@ -31,4 +31,34 @@ describe("Worker API security boundary", () => {
       error: "authentication_not_configured"
     });
   });
+
+  it("rejects cross-origin workspace mutations before identity handling", async () => {
+    const response = await app.request(
+      "/api/v1/workspaces",
+      { method: "POST", headers: { Origin: "https://attacker.example" } },
+      {
+        APP_ENV: "production",
+        DASHBOARD_ORIGIN: "https://app.example.com",
+        CF_ACCESS_TEAM_DOMAIN: "example-team.cloudflareaccess.com",
+        CF_ACCESS_AUD: "test-audience"
+      }
+    );
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ error: "origin_not_allowed" });
+  });
+
+  it("rejects requests with no signed Access assertion", async () => {
+    const response = await app.request(
+      "/api/v1/workspaces",
+      { method: "GET" },
+      {
+        APP_ENV: "production",
+        DASHBOARD_ORIGIN: "https://app.example.com",
+        CF_ACCESS_TEAM_DOMAIN: "example-team.cloudflareaccess.com",
+        CF_ACCESS_AUD: "test-audience"
+      }
+    );
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({ error: "unauthorized" });
+  });
 });
