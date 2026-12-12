@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import app from "./index";
-import { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty } from "./gsc-utils";
+import { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
 
 describe("Worker API security boundary", () => {
   it("keeps the health endpoint public and minimal", async () => {
@@ -85,5 +85,20 @@ describe("Search Console property matching", () => {
     expect(getSearchConsolePropertyHostname("https://user:pass@example.com/")).toBe(null);
     expect(getSearchConsolePropertyHostname("http://localhost/")).toBe(null);
     expect(getSearchConsolePropertyHostname("sc-creator-profile:example.com")).toBe(null);
+  });
+});
+
+
+describe("Search Console date validation", () => {
+  it("accepts real ISO calendar dates", () => {
+    expect(isValidGscDate("2026-12-09")).toBe(true);
+    expect(isValidGscDate("2024-02-29")).toBe(true);
+  });
+
+  it("rejects impossible dates and non-ISO formats", () => {
+    expect(isValidGscDate("2026-02-29")).toBe(false);
+    expect(isValidGscDate("2026-13-01")).toBe(false);
+    expect(isValidGscDate("2026-2-01")).toBe(false);
+    expect(isValidGscDate("12/09/2026")).toBe(false);
   });
 });
