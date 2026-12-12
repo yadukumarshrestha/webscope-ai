@@ -70,3 +70,18 @@
  .site-integrations{gap:10px}
  .property-picker select{max-width:100%;min-width:100%}
 }
+
+.site-muted{font-size:10px;color:#8b98a5}
+.gsc-report{border-top:1px solid var(--line);padding:14px 17px;background:#fbfdfd}
+.gsc-report-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gsc-report-heading div{display:grid;gap:4px}
+.gsc-report-heading strong{font:700 12px Manrope,sans-serif;color:#263746}
+.gsc-report-heading span{font-size:10px;color:#8795a3}
+.gsc-delay-note{font-size:10px;color:#81909e;margin:9px 0 11px}
+.gsc-table-wrap{width:100%;overflow:auto}
+.gsc-table{width:100%;border-collapse:collapse;min-width:560px;font-size:10px}
+.gsc-table th{text-align:left;color:#7a8997;font-weight:700;background:#f3f7f8;padding:9px 10px}
+.gsc-table td{padding:9px 10px;border-bottom:1px solid #edf1f4;color:#526271}
+.gsc-table th:not(:first-child),.gsc-table td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.gsc-table td:first-child{max-width:280px;overflow-wrap:anywhere;color:#253848}
+@media(max-width:700px){.gsc-report{padding:13px 10px}.gsc-report-heading span{font-size:9px}}
