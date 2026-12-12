@@ -7,6 +7,8 @@ workers_dev = true
 APP_ENV = "development"
 # Set DASHBOARD_ORIGIN to the exact deployed dashboard origin.
 # Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD from the Cloudflare Access application.
+# Set DASHBOARD_ORIGIN, GOOGLE_CLIENT_ID and GOOGLE_REDIRECT_URI as plain Worker variables.
+# Store GOOGLE_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY with: wrangler secret put <NAME> (never in this file).
 
 [[d1_databases]]
 binding = "DB"
