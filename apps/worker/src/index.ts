@@ -497,7 +497,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
   }
 
   return c.json({
-    site: { id: siteId, hostname, canonical_url: canonicalUrl, label, verification_status: "unverified" }
+    site: { id: siteId, hostname, canonical_url: canonicalUrl, label, verification_status: "unverified", gsc_status: null, gsc_property: null }
   }, 201);
 });
 
