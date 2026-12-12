@@ -4,19 +4,26 @@
 - [x] Monorepo: Next.js dashboard, Cloudflare Worker API, shared core package.
 - [x] Initial D1 multi-workspace/site schema.
 - [x] Read-only product boundary and security baseline.
-- [ ] Authentication, workspace creation and membership enforcement.
-- [ ] Site registration and ownership verification.
+- [x] Cloudflare Access JWT authentication middleware (configuration still required).
+- [x] Workspace creation, listing, membership enforcement and role-aware site registration.
+- [x] Dashboard account connection, workspace and site registration UI.
+- [ ] Site ownership verification and workspace invitations/role management.
 
 ## Phase 2 — Technical SEO
-- [ ] Safe crawler with DNS/IP validation at request time and redirect re-validation.
+- [x] Deterministic HTML snapshot analyzer: title, description, H1, language, viewport, canonical and image alt.
+- [ ] Secure live crawler with DNS/IP validation at request time and redirect re-validation.
 - [ ] robots.txt and sitemap discovery.
-- [ ] Title, description, canonical, heading, status-code, image-alt, internal-link and structured-data checks.
+- [ ] Status-code, internal-link, structured-data and performance checks.
 - [ ] Crawl limits, scheduling, persisted findings and report export.
 
 ## Phase 3 — Search Console
-- [ ] Google OAuth and property picker.
-- [ ] Search Analytics queries and trend visualizations.
-- [ ] Token encryption, revocation and sync quotas.
+- [x] Google OAuth code flow using read-only scope, state and PKCE.
+- [x] AES-GCM encrypted token storage and access-token refresh.
+- [x] Search Console property discovery and explicit property selection.
+- [x] On-demand Search Analytics query endpoint (query/page/country/device/date).
+- [ ] Production OAuth consent configuration and end-to-end verification.
+- [ ] Persisted daily sync, trend visualizations, quota controls and last-sync monitoring.
+- [ ] URL Inspection read API and sitemap visibility reports.
 
 ## Phase 4 — Research
 - [ ] Keyword discovery adapters with source and quota attribution.
@@ -34,8 +41,9 @@
 
 ## Phase 7 — Production readiness
 - [ ] Tenant isolation, security review, abuse protection and retention controls.
+- [ ] Per-user/workspace/site rate limits, quotas and audit logs.
 - [ ] Usage dashboard and hard provider quotas.
-- [ ] Deployment guides, tests and contributor documentation.
+- [ ] Deployment guides, end-to-end tests and contributor documentation.
 
 ## Free-tier policy
 
