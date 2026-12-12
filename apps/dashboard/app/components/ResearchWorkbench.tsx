@@ -536,7 +536,6 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
             <p className="audit-privacy-note">Deterministic evidence aggregation · No paid AI calls · Missing sources are reported as needs-data.</p>
           </article>
         </div>
-        </div>
         </>
       )}
     </section>
