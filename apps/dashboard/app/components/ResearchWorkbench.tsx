@@ -10,6 +10,16 @@ type Observation = { id: string; platform: string; prompt_text: string; result_s
 type Recommendation = { id: string; title: string; category: string; priority: string; status: string; recommendation: string };
 type Agent = { key: string; name: string; description: string };
 type AgentRun = { id: string; agent_key: string; status: string; created_at: string };
+type Sitemap = {
+  path: string;
+  last_submitted: string | null;
+  last_downloaded: string | null;
+  is_pending: boolean;
+  is_sitemap_index: boolean;
+  warnings: string;
+  errors: string;
+  contents: Array<{ type: string; submitted: string; indexed: string }>;
+};
 type UrlInspection = {
   id: string;
   inspection_url: string;
@@ -65,6 +75,9 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [inspections, setInspections] = useState<UrlInspection[]>([]);
+  const [sitemaps, setSitemaps] = useState<Sitemap[]>([]);
+  const [sitemapsLoading, setSitemapsLoading] = useState(false);
+  const [sitemapError, setSitemapError] = useState("");
   const [inspectionUrl, setInspectionUrl] = useState("");
   const [latestInspection, setLatestInspection] = useState<InspectionResult | null>(null);
   const [keyword, setKeyword] = useState("");
@@ -168,6 +181,20 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
     setAnswerExcerpt("");
     setEvidenceUrl("");
   }, "Sampled GEO/AEO observation saved with evidence status.");
+
+  const loadSitemaps = async () => {
+    setSitemapsLoading(true);
+    setSitemapError("");
+    try {
+      const response = await api<{ sitemaps: Sitemap[] }>(`${prefix}/gsc/sitemaps`);
+      setSitemaps(response.sitemaps);
+      setNotice("Submitted sitemap data loaded from Google Search Console.");
+    } catch (cause) {
+      setSitemapError(cause instanceof Error ? cause.message : "Could not load submitted sitemaps.");
+    } finally {
+      setSitemapsLoading(false);
+    }
+  };
 
   const inspectUrl = () => perform(async () => {
     const response = await api<{ inspection: InspectionResult }>(
@@ -294,6 +321,23 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
               {!inspections.length && <p className="site-muted">No URL inspection history. Requires a connected Search Console property.</p>}
             </div>
             <p className="audit-privacy-note">Indexed version only · 20 inspections/site/day WebScope cap · No live test, re-index request or sitemap submission.</p>
+          </article>
+
+          <article className="workbench-card">
+            <div className="workbench-card-heading"><FileText size={16}/><strong>Submitted Sitemaps</strong></div>
+            <button className="outline-button sitemap-load-button" disabled={sitemapsLoading || !canEdit} onClick={() => void loadSitemaps()}>
+              {sitemapsLoading ? <LoaderCircle className="spin" size={13}/> : <RefreshCw size={13}/>} Load from Google Search Console
+            </button>
+            {sitemapError && <p className="inline-error">{sitemapError}</p>}
+            <div className="research-list">{sitemaps.slice(0, 10).map((item) => (
+              <div className="sitemap-row" key={item.path}>
+                <strong>{item.path}</strong>
+                <span>{item.is_sitemap_index ? "Sitemap index" : "Sitemap"} · {item.is_pending ? "Pending" : "Processed"}</span>
+                <small>Submitted: {item.last_submitted || "Not reported"} · Downloaded: {item.last_downloaded || "Not reported"}</small>
+                <small>Warnings: {item.warnings} · Errors: {item.errors}</small>
+                {item.contents.slice(0, 4).map((entry, index) => <small key={`${entry.type}-${index}`}>{entry.type}: {entry.submitted} submitted · {entry.indexed} indexed</small>)}
+              </div>
+            ))}{!sitemaps.length && !sitemapError && <p className="site-muted">Load the connected property's sitemap report. This is read-only; WebScope will not submit or delete sitemaps.</p>}</div>
           </article>
 
           <article className="workbench-card">
