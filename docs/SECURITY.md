@@ -15,6 +15,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Google access/refresh credentials and the PKCE verifier are encrypted with AES-GCM before storage in D1.
 - Google Search Console properties are matched to the registered website before selection; unrelated domains are rejected.
 - Manual GSC syncs are capped to one per five minutes, four per site per rolling day and 1,000 rows per snapshot. GSC snapshots older than 90 days are pruned on the next sync.
+- Google URL Inspection is read-only, restricts URLs to the registered site hostname, caps requests at 20 per site per rolling day and applies a five-minute same-URL cooldown.
 - Google token refresh and API requests use fixed Google endpoints; there is no generic arbitrary-URL fetch route.
 - Live crawl requests require a verified registered hostname and use a fixed Cloudflare Browser Run API endpoint; the customer URL is the saved canonical site URL, and external links/subdomains are disabled.
 - Browser Run audits use provider robots/Content Signals handling, static fetch mode, at most 10 pages/job, three jobs per WebScope account per rolling day and one job per site per six hours. These limits are product-side caps, not proof of provider egress safety.
@@ -44,6 +45,6 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Search Console access is user-authorized and scoped to the official `webmasters.readonly` permission.
 - Competitor research uses public information only.
 - No direct CMS login, file edits, database writes or automatic deployment to customer websites.
-- The current GSC API supports read-only property listing and Search Analytics queries. No property, sitemap or website write operations are implemented.
+- The current GSC API supports read-only property listing, Search Analytics and indexed-version URL Inspection. No property add/remove, sitemap submission or indexing-request write operations are implemented.
 
 This repository is not production-ready for untrusted public users. Do not expose live crawling or deploy the multi-tenant service until the remaining controls above are complete.
