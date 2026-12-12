@@ -565,6 +565,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verification-token", asy
   if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
   return c.json({
     verification_method: "dns_txt",
+    verification_token: token,
     record_name: `_webscope-verify.${site.hostname}`,
     record_value: `webscope-verification=${token}`
   });
