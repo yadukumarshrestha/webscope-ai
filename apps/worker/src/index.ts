@@ -2080,7 +2080,29 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/:agentKey/run", a
           ).bind(audit.id).all<{ severity: string; count: number }>();
           output = { pages_crawled: audit.pages_crawled, total_urls: audit.total_urls, issue_count: audit.issue_count, findings_by_severity: grouped.results ?? [] };
         } else if (agentKey === "indexing") {
-          output = { robots_observations: audit.robots_json ? JSON.parse(String(audit.robots_json)) : [], indexing_status: "not_measured", note: "A crawl or robots result does not prove Google has indexed a URL. Connect Search Console or use the URL Inspection API for indexing evidence." };
+          const inspection = await db.prepare(
+            `SELECT inspection_url, verdict, coverage_state, indexing_state,
+                    page_fetch_state, robots_txt_state, last_crawl_time, created_at
+             FROM url_inspection_runs
+             WHERE workspace_id = ? AND site_id = ? AND verdict IS NOT NULL
+             ORDER BY created_at DESC LIMIT 1`
+          ).bind(workspaceId, siteId).first<Record<string, unknown>>();
+          if (inspection) {
+            evidence.push({ type: "google_url_inspection", ...inspection });
+            output = {
+              robots_observations: audit.robots_json ? JSON.parse(String(audit.robots_json)) : [],
+              google_index_status: inspection.verdict,
+              latest_inspected_url: inspection.inspection_url,
+              indexing_state: inspection.indexing_state,
+              data_scope: "google_indexed_version_only"
+            };
+          } else {
+            output = {
+              robots_observations: audit.robots_json ? JSON.parse(String(audit.robots_json)) : [],
+              indexing_status: "not_measured",
+              note: "A crawl or robots result does not prove Google has indexed a URL. Run a Search Console URL Inspection first."
+            };
+          }
         }
       }
     }
