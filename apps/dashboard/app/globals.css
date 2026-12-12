@@ -110,3 +110,6 @@
 .sync-history span{font-size:9px;color:#748693}
 
 .site-last-sync{font-size:9px;color:#8a9ca7}
+
+.sync-history-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.sync-history-row .text-link{margin:0;font-size:9px}
