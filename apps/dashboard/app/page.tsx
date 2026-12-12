@@ -480,7 +480,7 @@ export default function Home() {
           <a className="nav-item active" href="#"><Activity size={17} /> Overview</a>
           <a className="nav-item" href="#sites"><Globe2 size={17} /> Websites</a>
           <a className="nav-item" href="#modules"><Search size={17} /> SEO intelligence</a>
-          <a className="nav-item" href="#agents"><Bot size={17} /> AI agents</a>
+          <a className="nav-item" href="#research"><Bot size={17} /> Research & agents</a>
         </nav>
         <div className="sidebar-bottom"><ShieldCheck size={16} /> Read-only by design</div>
       </aside>
@@ -725,7 +725,7 @@ export default function Home() {
           )}
         </section>
 
-        <section className="section-head modules-head" id="modules"><div><span className="eyebrow">INTELLIGENCE SUITE</span><h2>Explore the modules</h2><p>Focused tools that work together, not ten always-on servers.</p></div><span className="module-count">04 MODULES</span></section>
+        <section className="section-head modules-head" id="modules"><div><span className="eyebrow">INTELLIGENCE SUITE</span><h2>Explore the modules</h2><p>Focused tools that work together, not ten always-on servers.</p></div><span className="module-count">10 MODULES</span></section>
         <div className="module-grid">{modules.map(({name,detail,icon:Icon,status}) => <article className="module-card" key={name}><div className="module-icon"><Icon size={19}/></div><span className="module-state">{status}</span><h3>{name}</h3><p>{detail}</p><ArrowUpRight className="card-arrow" size={17}/></article>)}</div>
 
         <ResearchWorkbench
