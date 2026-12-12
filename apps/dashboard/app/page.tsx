@@ -6,7 +6,7 @@ import {
   FileText, Globe2, Gauge, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search,
   ShieldCheck, Sparkles, Upload, X
 } from "lucide-react";
-import { analyzeHtmlSnapshot, normalizePublicSiteUrl, type AuditFinding } from "@webscope/core";
+import { analyzeAnswerReadiness, analyzeHtmlSnapshot, normalizePublicSiteUrl, type AuditFinding, type AnswerReadinessResult } from "@webscope/core";
 import { CrawlPanel } from "./components/CrawlPanel";
 import { ResearchWorkbench } from "./components/ResearchWorkbench";
 
@@ -112,6 +112,7 @@ export default function Home() {
   const [auditPageUrl, setAuditPageUrl] = useState("");
   const [auditFileName, setAuditFileName] = useState("");
   const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([]);
+  const [answerReadiness, setAnswerReadiness] = useState<AnswerReadinessResult | null>(null);
   const [auditFileBusy, setAuditFileBusy] = useState(false);
 
   const selectedWorkspace = useMemo(
@@ -215,11 +216,14 @@ export default function Home() {
       const pageUrl = new URL(auditPageUrl.trim().includes("://") ? auditPageUrl.trim() : `https://${auditPageUrl.trim()}`).toString();
       const html = await file.text();
       const findings = analyzeHtmlSnapshot({ html, pageUrl });
+      const readiness = analyzeAnswerReadiness({ html, pageUrl });
       setAuditFileName(file.name);
       setAuditFindings(findings);
+      setAnswerReadiness(readiness);
       setMessage(`Local audit complete: ${findings.length} finding(s). The file stayed in this browser and was not uploaded.`);
     } catch (error) {
       setAuditFindings([]);
+      setAnswerReadiness(null);
       setErrorMessage(error instanceof Error ? error.message : "Could not analyze the HTML file.");
     } finally {
       setAuditFileBusy(false);
@@ -719,6 +723,26 @@ export default function Home() {
                       <code>{finding.ruleId}</code>
                     </article>
                   ))}
+                </div>
+              )}
+              {answerReadiness && (
+                <div className="answer-readiness">
+                  <div className="answer-readiness-heading">
+                    <div><strong>Answer readiness & entity evidence</strong><span>Deterministic page evidence · not a GEO ranking or citation prediction</span></div>
+                    <span>{answerReadiness.signals.filter((signal) => signal.status === "observed").length}/{answerReadiness.signals.length} observed</span>
+                  </div>
+                  {answerReadiness.structured_types.length > 0 && <p className="entity-tags">Structured types: {answerReadiness.structured_types.join(" · ")}</p>}
+                  {answerReadiness.named_entities.length > 0 && <p className="entity-tags">Named entities: {answerReadiness.named_entities.join(" · ")}</p>}
+                  <div className="answer-signal-grid">
+                    {answerReadiness.signals.map((signal) => (
+                      <div className="answer-signal" key={signal.key}>
+                        <span className={`answer-status answer-status-${signal.status}`}>{signal.status.replace("_", " ")}</span>
+                        <strong>{signal.label}</strong>
+                        <small>{signal.evidence}</small>
+                        <p>{signal.interpretation}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
