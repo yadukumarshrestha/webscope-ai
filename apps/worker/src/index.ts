@@ -582,13 +582,21 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verification-token", asy
     return c.json({ error: "forbidden", message: "Only workspace owners and admins can generate verification challenges." }, 403);
   }
 
+  const existingSite = await db.prepare(
+    "SELECT verification_status FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1"
+  ).bind(siteId, workspaceId).first<{ verification_status: string }>();
+  if (!existingSite) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  if (existingSite.verification_status === "verified") {
+    return c.json({ error: "site_already_verified", message: "This website is already verified. No new challenge is needed." }, 409);
+  }
+
   const token = randomBase64Url(24);
   const updated = await db.prepare(
     `UPDATE sites SET verification_token = ?, verification_method = 'dns_txt',
-       verification_status = 'unverified', verified_at = NULL, verification_last_checked_at = NULL
-     WHERE id = ? AND workspace_id = ?`
+       verified_at = NULL, verification_last_checked_at = NULL
+     WHERE id = ? AND workspace_id = ? AND verification_status = 'unverified'`
   ).bind(token, siteId, workspaceId).run();
-  if (!updated.meta.changes) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  if (!updated.meta.changes) return c.json({ error: "verification_conflict", message: "The website verification status changed. Refresh and try again." }, 409);
 
   const site = await db.prepare("SELECT hostname FROM sites WHERE id = ? AND workspace_id = ?")
     .bind(siteId, workspaceId).first<{ hostname: string }>();
@@ -682,6 +690,10 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/connect", async (c) 
   let keyIsValid = false;
   try { getEncryptionKeyMaterial(c.env.TOKEN_ENCRYPTION_KEY); keyIsValid = true; } catch { /* fail closed below */ }
   if (!keyIsValid) return c.json({ error: "gsc_encryption_not_configured", message: "The token encryption key must decode to exactly 32 bytes." }, 503);
+
+  await db.prepare(
+    "DELETE FROM oauth_states WHERE expires_at < datetime('now', '-1 day') OR consumed_at < datetime('now', '-1 day')"
+  ).run();
 
   const state = randomBase64Url();
   const stateHash = await sha256Base64Url(state);
@@ -975,6 +987,11 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
     return c.json({ error: "gsc_property_not_selected", message: "Select a Search Console property before syncing performance data." }, 409);
   }
 
+  // Keep the per-site snapshot history bounded to 90 days.
+  await db.prepare(
+    "DELETE FROM gsc_sync_runs WHERE site_id = ? AND created_at < datetime('now', '-90 days')"
+  ).bind(siteId).run();
+
   const recentRun = await db.prepare(
     `SELECT id FROM gsc_sync_runs
      WHERE site_id = ? AND created_at >= datetime('now', '-5 minutes')
@@ -988,8 +1005,8 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
     `SELECT COUNT(*) AS count FROM gsc_sync_runs
      WHERE site_id = ? AND created_at >= datetime('now', '-1 day')`
   ).bind(siteId).first<{ count: number }>();
-  if ((dailyRuns?.count ?? 0) >= 12) {
-    return c.json({ error: "gsc_daily_quota_reached", message: "This website has reached the WebScope limit of 12 Search Console syncs in 24 hours." }, 429);
+  if ((dailyRuns?.count ?? 0) >= 4) {
+    return c.json({ error: "gsc_daily_quota_reached", message: "This website has reached the WebScope limit of four Search Console syncs in 24 hours." }, 429);
   }
 
   const syncRunId = crypto.randomUUID();
