@@ -10,6 +10,8 @@ The integration currently supports:
 - Explicit selection of one accessible property per registered website.
 - Read-only Search Analytics queries (query, page, country, device or date dimension).
 - Explicit "Sync & save report" action that persists a bounded snapshot and sync history in WebScope D1.
+- Daily read-only query snapshot scheduled by the Worker Cron Trigger at 01:00 UTC (06:45 Nepal time), processing up to 15 sites per invocation and respecting the same per-site quota.
+- Saved-snapshot trend summaries and import of query rows into Keyword Lab with snapshot-linked metrics.
 - Daily scheduled read-only query snapshot at 01:00 UTC for connected sites; each scheduled snapshot uses a recent complete reporting window.
 - Five-minute per-site sync cooldown, four-sync per-site daily cap and a 1,000-row cap per saved snapshot.
 - Saved sync history is retained for 90 days; expired snapshots are pruned when a new sync is requested.
@@ -85,6 +87,9 @@ All routes below require a valid Cloudflare Access identity, workspace membershi
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/property` — explicitly select a related, accessible property.
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync` — fetch and store a bounded report snapshot. JSON body: `{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","dimension":"query"}`.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs` — list recent snapshot metadata.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/trends` — aggregate saved query-row snapshots; not a full-property trend.
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/keywords/import-from-gsc` — import a completed query snapshot into the site's keyword library.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/keywords/performance` — read the snapshot-linked keyword metrics.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/rows` — reload the saved report rows.
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — inspect a URL using Google's indexed-version-only report; JSON body: `{"url":"https://example.com/page","language_code":"en-US"}`.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — list recent inspection records.
@@ -114,7 +119,8 @@ The selected property is saved to the WebScope workspace. The registered website
 - Search Analytics is not real-time and may contain delayed or partial data. Display the Google reporting date range and last-sync time; do not label it live.
 - Tokens are encrypted using AES-GCM before D1 storage. Losing the encryption key makes stored credentials unreadable; keep a protected backup outside GitHub.
 - Manual snapshots persist in D1 with start/end dates, dimension, status and row count. Saved snapshots can be reloaded from the dashboard. The API caps a snapshot at 1,000 rows, limits each site to one sync per five minutes, and stops after four sync runs in a rolling 24-hour period. Saved GSC runs older than 90 days are removed when the next sync is requested.
-- This milestone does not schedule automatic or recurring GSC syncs, and it does not yet provide trend aggregations across snapshots.
+- Scheduled runs are not a guarantee of complete data: the Cron Trigger attempts at most 15 connected sites per invocation, one run/day, subject to token validity, Google quota and WebScope's four-runs-per-site rolling-day cap. The trend endpoint summarizes returned query rows only, not all Google search traffic; overlapping date windows should not be added together.
+- Keyword imports preserve snapshot provenance. Query language remains unknown unless independently supplied; the API does not estimate search volume or difficulty.
 - Google OAuth consent-screen verification may be required before broad public use. During development, configure permitted test users.
 - URL Inspection reads only the indexed version known to Google; it does not run a live URL test and does not request indexing. The API is limited to 20 inspections per site per rolling day and one request per URL every five minutes.
 - Sitemap listing is read-only. No sitemap submission/deletion, indexing request, property add/remove, CMS write, or website modification is performed.
