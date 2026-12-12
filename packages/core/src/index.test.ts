@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeHtmlSnapshot, normalizePublicSiteUrl } from "../src/index";
+import { analyzeHtmlSnapshot, normalizePublicSiteUrl } from "./index";
 
 describe("analyzeHtmlSnapshot", () => {
   it("reports missing title, description, H1, language, viewport and canonical", () => {
