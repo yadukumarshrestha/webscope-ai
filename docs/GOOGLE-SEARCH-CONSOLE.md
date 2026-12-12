@@ -88,6 +88,7 @@ All routes below require a valid Cloudflare Access identity, workspace membershi
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/rows` — reload the saved report rows.
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — inspect a URL using Google's indexed-version-only report; JSON body: `{"url":"https://example.com/page","language_code":"en-US"}`.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — list recent inspection records.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sitemaps` — list the selected property's already submitted sitemap records, processing states, warnings and indexed/submitted URL counts.
 
 ## Scheduled sync
 
@@ -116,4 +117,4 @@ The selected property is saved to the WebScope workspace. The registered website
 - This milestone does not schedule automatic or recurring GSC syncs, and it does not yet provide trend aggregations across snapshots.
 - Google OAuth consent-screen verification may be required before broad public use. During development, configure permitted test users.
 - URL Inspection reads only the indexed version known to Google; it does not run a live URL test and does not request indexing. The API is limited to 20 inspections per site per rolling day and one request per URL every five minutes.
-- No sitemap submission, indexing request, property add/remove, CMS write, or website modification is performed.
+- Sitemap listing is read-only. No sitemap submission/deletion, indexing request, property add/remove, CMS write, or website modification is performed.
