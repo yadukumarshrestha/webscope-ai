@@ -127,7 +127,7 @@ describe("Search Console date validation", () => {
 });
 
 
-import { extractHtmlPageSignals, isSameHostnamePage, parseRobotsTxt, parseSitemapLocations } from "./crawl-utils";
+import { extractHtmlPageSignals, extractInternalLinks, isSameHostnamePage, parseRobotsTxt, parseSitemapLocations } from "./crawl-utils";
 
 describe("crawler discovery parsers", () => {
   it("parses sitemap declarations and crawl delay from robots.txt", () => {
@@ -157,6 +157,20 @@ describe("crawler discovery parsers", () => {
       title: "नमूना", description: "विवरण", robots: "index,follow",
       canonicalUrl: "https://example.com/a", language: "ne", h1Count: 1, hasJsonLd: true
     });
+  });
+
+  it("extracts unique same-host internal links and nofollow metadata", () => {
+    const html = `<html><body>
+      <a href="/about#team">About our team</a>
+      <a href="https://example.com/contact" rel="nofollow">Contact</a>
+      <a href="https://evil.example/phish">External</a>
+      <a href="http://127.0.0.1/private">Local</a>
+      <a href="/about">Duplicate</a>
+    </body></html>`;
+    const links = extractInternalLinks(html, "https://example.com/", "example.com");
+    expect(links).toHaveLength(2);
+    expect(links[0]).toMatchObject({ targetUrl: "https://example.com/about", anchorText: "About our team", nofollow: false });
+    expect(links[1]).toMatchObject({ targetUrl: "https://example.com/contact", nofollow: true });
   });
 
   it("accepts only pages on the registered host and standard web ports", () => {
