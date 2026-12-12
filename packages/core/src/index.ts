@@ -98,6 +98,57 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
     add("IMAGE_ALT_MISSING", "medium", "Images are missing alt attributes", { imageCount: images.length, missingAltCount: missingAlt }, "Add meaningful alt text to informative images; use an empty alt attribute for decorative images.");
   }
 
+
+  const robotsTags = [...html.matchAll(/<meta\\b[^>]*>/gi)]
+    .filter(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "robots");
+  if (robotsTags.length > 1) {
+    add("ROBOTS_META_MULTIPLE", "medium", "Multiple robots meta tags found", { count: robotsTags.length }, "Review conflicting robots directives and keep one clear instruction.");
+  }
+  const robotsContent = robotsTags.length === 1 ? (firstAttribute(robotsTags[0][0], "content") ?? "").toLowerCase() : "";
+  const robotDirectives = robotsContent.split(/[\\s,]+/).filter(Boolean);
+  if (robotDirectives.includes("noindex") || robotDirectives.includes("none")) {
+    add("ROBOTS_NOINDEX", "high", "Page instructs search engines not to index it", { directives: robotDirectives }, "Remove noindex only when this page is intended to appear in search results.");
+  }
+  if (robotDirectives.includes("nofollow") || robotDirectives.includes("none")) {
+    add("ROBOTS_NOFOLLOW", "low", "Page instructs search engines not to follow links", { directives: robotDirectives }, "Review the nofollow directive if search engines should discover links on this page.");
+  }
+
+  const jsonLdScripts = [...html.matchAll(/<script\\b[^>]*type\\s*=\\s*(?:"application\\/ld\\+json"|'application\\/ld\\+json')[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)];
+  if (jsonLdScripts.length === 0) {
+    add("STRUCTURED_DATA_MISSING", "low", "No JSON-LD structured data found", {}, "Consider adding relevant, accurate structured data where it describes visible page content.");
+  } else {
+    jsonLdScripts.forEach((match, index) => {
+      try {
+        const parsed: unknown = JSON.parse(match[1].trim());
+        if (!Array.isArray(parsed) && parsed && typeof parsed === "object") {
+          const record = parsed as Record<string, unknown>;
+          if (!("@type" in record) && !("@graph" in record)) {
+            add("STRUCTURED_DATA_TYPE_MISSING", "medium", "JSON-LD object has no @type or @graph", { scriptIndex: index }, "Add a valid Schema.org @type or an @graph containing typed entities.");
+          }
+        }
+      } catch {
+        add("STRUCTURED_DATA_INVALID_JSON", "high", "JSON-LD structured data is not valid JSON", { scriptIndex: index }, "Fix the JSON syntax and validate the structured data before publishing.");
+      }
+    });
+  }
+
+  const ogTags = [...html.matchAll(/<meta\\b[^>]*>/gi)].filter(([tag]) =>
+    ["og:title", "og:description"].includes((firstAttribute(tag, "property") ?? "").toLowerCase())
+  );
+  const ogTitle = ogTags.some(([tag]) => (firstAttribute(tag, "property") ?? "").toLowerCase() === "og:title" && !!firstAttribute(tag, "content")?.trim());
+  const ogDescription = ogTags.some(([tag]) => (firstAttribute(tag, "property") ?? "").toLowerCase() === "og:description" && !!firstAttribute(tag, "content")?.trim());
+  if (!ogTitle || !ogDescription) {
+    add("OPEN_GRAPH_INCOMPLETE", "info", "Open Graph social metadata is incomplete", { hasTitle: ogTitle, hasDescription: ogDescription }, "Add accurate og:title and og:description metadata to improve social link previews.");
+  }
+
+  const viewportTag = [...html.matchAll(/<meta\\b[^>]*>/gi)].find(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "viewport");
+  if (viewportTag) {
+    const viewportContent = (firstAttribute(viewportTag[0], "content") ?? "").toLowerCase();
+    if (!viewportContent.includes("width=device-width")) {
+      add("MOBILE_VIEWPORT_WIDTH", "low", "Viewport does not declare device width", { content: viewportContent }, "Use width=device-width and test responsive behavior on real mobile viewports.");
+    }
+  }
+
   return findings;
 }
 
