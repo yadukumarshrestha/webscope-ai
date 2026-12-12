@@ -90,6 +90,7 @@ export default function Home() {
   const [loadingPropertiesFor, setLoadingPropertiesFor] = useState("");
   const [queryReports, setQueryReports] = useState<Record<string, GscReport>>({});
   const [syncHistory, setSyncHistory] = useState<Record<string, GscSyncRun[]>>({});
+  const [loadingHistoryFor, setLoadingHistoryFor] = useState("");
   const [loadingReportFor, setLoadingReportFor] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
@@ -350,6 +351,22 @@ export default function Home() {
     }
   };
 
+  const loadSyncHistory = async (siteId: string) => {
+    if (!selectedWorkspaceId) return;
+    setLoadingHistoryFor(siteId);
+    setErrorMessage("");
+    try {
+      const history = await apiRequest<{ sync_runs: GscSyncRun[] }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/sync-runs`
+      );
+      setSyncHistory((current) => ({ ...current, [siteId]: history.sync_runs }));
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not load saved reports.");
+    } finally {
+      setLoadingHistoryFor("");
+    }
+  };
+
   const viewSavedSnapshot = async (siteId: string, syncRunId: string) => {
     if (!selectedWorkspaceId) return;
     setLoadingReportFor(siteId);
@@ -550,6 +567,9 @@ export default function Home() {
                         {selectedWorkspace?.role !== "viewer" && <button className="text-link" disabled={loadingReportFor === site.id} onClick={() => void loadQueryReport(site.id)}>
                           {loadingReportFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Activity size={13}/>} Sync & save report
                         </button>}
+                        <button className="text-link" disabled={loadingHistoryFor === site.id} onClick={() => void loadSyncHistory(site.id)}>
+                          {loadingHistoryFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Search size={13}/>} Saved reports
+                        </button>
                       </>
                     ) : site.gsc_status === "connected" ? (
                       <>
@@ -571,6 +591,16 @@ export default function Home() {
                         <button className="icon-button" onClick={() => setQueryReports((current) => { const next = { ...current }; delete next[site.id]; return next; })} aria-label="Close query report"><X size={14}/></button>
                       </div>
                       <p className="gsc-delay-note">Recent Search Console data can be delayed or incomplete. This report excludes the latest three calendar days.</p>
+                      {queryReports[site.id].rows.length === 0 ? <p className="site-muted">No query rows were returned for this date range.</p> : (
+                        <div className="gsc-table-wrap"><table className="gsc-table">
+                          <thead><tr><th>Query</th><th>Clicks</th><th>Impressions</th><th>CTR</th><th>Position</th></tr></thead>
+                          <tbody>{queryReports[site.id].rows.slice(0, 10).map((row, index) => (
+                            <tr key={`${row.keys?.[0] ?? "query"}-${index}`}><td>{row.keys?.[0] ?? "—"}</td><td>{Math.round(row.clicks ?? 0).toLocaleString()}</td><td>{Math.round(row.impressions ?? 0).toLocaleString()}</td><td>{((row.ctr ?? 0) * 100).toFixed(1)}%</td><td>{(row.position ?? 0).toFixed(1)}</td></tr>
+                          ))}</tbody>
+                        </table></div>
+                      )}
+                    </div>
+                  )}
                       {syncHistory[site.id] && syncHistory[site.id].length > 0 && (
                         <div className="sync-history">
                           <strong>Recent sync history</strong>
@@ -582,16 +612,6 @@ export default function Home() {
                           ))}
                         </div>
                       )}
-                      {queryReports[site.id].rows.length === 0 ? <p className="site-muted">No query rows were returned for this date range.</p> : (
-                        <div className="gsc-table-wrap"><table className="gsc-table">
-                          <thead><tr><th>Query</th><th>Clicks</th><th>Impressions</th><th>CTR</th><th>Position</th></tr></thead>
-                          <tbody>{queryReports[site.id].rows.slice(0, 10).map((row, index) => (
-                            <tr key={`${row.keys?.[0] ?? "query"}-${index}`}><td>{row.keys?.[0] ?? "—"}</td><td>{Math.round(row.clicks ?? 0).toLocaleString()}</td><td>{Math.round(row.impressions ?? 0).toLocaleString()}</td><td>{((row.ctr ?? 0) * 100).toFixed(1)}%</td><td>{(row.position ?? 0).toFixed(1)}</td></tr>
-                          ))}</tbody>
-                        </table></div>
-                      )}
-                    </div>
-                  )}
                   {gscProperties[site.id] && gscProperties[site.id].length > 0 && (
                     <div className="property-picker">
                       <label htmlFor={`gsc-property-${site.id}`}>Choose an accessible Search Console property</label>
