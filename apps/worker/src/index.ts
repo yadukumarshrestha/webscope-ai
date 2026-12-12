@@ -72,18 +72,40 @@ function validWorkspaceName(value: unknown): value is string {
   return typeof value === "string" && value.trim().length >= 2 && value.trim().length <= 80;
 }
 
-async function readJson(c: { req: { header(name: string): string | undefined; text(): Promise<string> } }): Promise<Record<string, unknown> | null> {
-  const contentType = c.req.header("Content-Type") ?? "";
-  if (!contentType.toLowerCase().includes("application/json")) return null;
+async function readJson(c: { req: { header(name: string): string | undefined; raw: Request } }): Promise<Record<string, unknown> | null> {
+  const contentType = (c.req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return null;
   const contentLength = Number(c.req.header("Content-Length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > 16384) return null;
+
+  const reader = c.req.raw.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
   try {
-    const raw = await c.req.text();
-    if (new TextEncoder().encode(raw).byteLength > 16384) return null;
-    const body: unknown = JSON.parse(raw);
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > 16384) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
     return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
   } catch {
     return null;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -141,7 +163,9 @@ app.use("/api/v1/*", async (c, next) => {
   try {
     const verified = await jwtVerify(token, getJwks(domain), {
       issuer: `https://${domain}`,
-      audience
+      audience,
+      algorithms: ["RS256"],
+      requiredClaims: ["exp", "iat", "sub", "email"]
     });
     payload = verified.payload;
   } catch {
