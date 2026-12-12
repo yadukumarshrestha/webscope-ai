@@ -526,23 +526,38 @@ app.post("/api/v1/invitations/accept", async (c) => {
   const token = typeof body?.token === "string" ? body.token.trim() : "";
   if (token.length < 20 || token.length > 256) return c.json({ error: "invalid_invitation", message: "Provide the one-time invitation token." }, 400);
   const tokenHash = await sha256Base64Url(token);
-  const invitation = await db.prepare(
-    `UPDATE workspace_invitations
-     SET accepted_at = datetime('now'), accepted_by = ?
+  const invitePreview = await db.prepare(
+    `SELECT id, workspace_id, role, email_normalized
+     FROM workspace_invitations
      WHERE token_hash = ? AND email_normalized = ? AND accepted_at IS NULL
        AND revoked_at IS NULL AND expires_at > datetime('now')
+     LIMIT 1`
+  ).bind(tokenHash, normalizeAccountEmail(identity.email)).first<{
+    id: string; workspace_id: string; role: string; email_normalized: string;
+  }>();
+  if (!invitePreview) {
+    return c.json({ error: "invitation_invalid_or_expired", message: "This invitation is invalid, expired, revoked, already used, or does not match your signed-in email." }, 410);
+  }
+  const existingMembership = await findMembership(db, invitePreview.workspace_id, identity.id);
+  if (existingMembership) {
+    return c.json({ error: "already_a_member", message: "This account is already a member of the workspace. The invitation has not been consumed." }, 409);
+  }
+  const invitation = await db.prepare(
+    `UPDATE workspace_invitations SET accepted_at = datetime('now'), accepted_by = ?
+     WHERE id = ? AND token_hash = ? AND email_normalized = ?
+       AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')
      RETURNING id, workspace_id, role, email_normalized`
-  ).bind(identity.id, tokenHash, normalizeAccountEmail(identity.email)).first<{
+  ).bind(identity.id, invitePreview.id, tokenHash, normalizeAccountEmail(identity.email)).first<{
     id: string; workspace_id: string; role: string; email_normalized: string;
   }>();
   if (!invitation) {
-    return c.json({ error: "invitation_invalid_or_expired", message: "This invitation is invalid, expired, revoked, already used, or does not match your signed-in email." }, 410);
+    return c.json({ error: "invitation_invalid_or_expired", message: "This invitation was used or changed before it could be accepted. Refresh and try again." }, 410);
   }
   const added = await db.prepare(
     "INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role) VALUES (?, ?, ?)"
   ).bind(invitation.workspace_id, identity.id, invitation.role).run();
   if (!added.meta.changes) {
-    return c.json({ error: "already_a_member", message: "This account is already a member of the workspace." }, 409);
+    return c.json({ error: "already_a_member", message: "This account became a member before the invitation could be applied." }, 409);
   }
   await writeSecurityAuditEvent(db, invitation.workspace_id, identity.id, "workspace.invitation_accepted", "workspace_invitation", invitation.id, { role: invitation.role });
   return c.json({ accepted: true, workspace_id: invitation.workspace_id, role: invitation.role });
@@ -2470,10 +2485,13 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-prompt-sets",
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   const language = typeof body?.language === "string" && /^[a-z]{2,3}$/.test(body.language) ? body.language : "en";
   const locale = typeof body?.locale === "string" && /^[a-z]{2,3}-[A-Za-z0-9]{2,8}$/.test(body.locale) ? body.locale : "en-US";
-  const prompts = Array.isArray(body?.prompts)
-    ? body.prompts.filter((item): item is string => typeof item === "string").map((item) => item.trim())
+  const promptInput = Array.isArray(body?.prompts) ? body.prompts : [];
+  const prompts = promptInput.every((item) => typeof item === "string")
+    ? promptInput.map((item) => (item as string).trim())
     : [];
-  if (name.length < 3 || name.length > 100 || prompts.length < 1 || prompts.length > 20 ||
+  if (!Array.isArray(body?.prompts) || prompts.length !== promptInput.length ||
+      name.length < 3 || name.length > 100 || prompts.length < 1 || prompts.length > 20 ||
+      new Set(prompts.map((item) => item.toLocaleLowerCase())).size !== prompts.length ||
       prompts.some((item) => item.length < 8 || item.length > 1000)) {
     return c.json({ error: "invalid_prompt_set", message: "A prompt set needs a 3–100 character name and 1–20 prompts, each 8–1,000 characters." }, 400);
   }
@@ -2535,11 +2553,12 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations"
   }
   if (promptSetId && promptItemId) {
     const promptRef = await db.prepare(
-      `SELECT i.id FROM visibility_prompt_items i
+      `SELECT i.id, i.prompt_text FROM visibility_prompt_items i
        INNER JOIN visibility_prompt_sets p ON p.id = i.prompt_set_id
        WHERE p.id = ? AND i.id = ? AND p.workspace_id = ? AND p.site_id = ? LIMIT 1`
-    ).bind(promptSetId, promptItemId, workspaceId, siteId).first<{ id: string }>();
+    ).bind(promptSetId, promptItemId, workspaceId, siteId).first<{ id: string; prompt_text: string }>();
     if (!promptRef) return c.json({ error: "prompt_reference_not_found", message: "The prompt item does not belong to this website's prompt set." }, 400);
+    if (promptRef.prompt_text !== prompt) return c.json({ error: "prompt_text_mismatch", message: "The recorded prompt must exactly match the selected prompt-set item." }, 400);
   }
   const id = crypto.randomUUID();
   await db.prepare(
@@ -2698,15 +2717,15 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/:agentKey/run", a
     .bind(siteId, workspaceId).first<{ id: string }>();
   if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
 
-  const recent = await db.prepare(
-    "SELECT COUNT(*) AS count FROM agent_runs WHERE workspace_id = ? AND created_at >= datetime('now', '-1 day')"
-  ).bind(workspaceId).first<{ count: number }>();
-  if ((recent?.count ?? 0) >= 40) return c.json({ error: "agent_daily_limit", message: "This workspace has reached its 40 agent-run daily limit." }, 429);
-
   const runId = crypto.randomUUID();
-  await db.prepare(
-    "INSERT INTO agent_runs (id, workspace_id, site_id, agent_key, status, created_by, started_at) VALUES (?, ?, ?, ?, 'running', ?, datetime('now'))"
-  ).bind(runId, workspaceId, siteId, agentKey, identity.id).run();
+  const reserved = await db.prepare(
+    `INSERT INTO agent_runs (id, workspace_id, site_id, agent_key, status, created_by, started_at)
+     SELECT ?, ?, ?, ?, 'running', ?, datetime('now')
+     WHERE (SELECT COUNT(*) FROM agent_runs
+            WHERE workspace_id = ? AND created_at >= datetime('now', '-1 day')) < 40
+     RETURNING id`
+  ).bind(runId, workspaceId, siteId, agentKey, identity.id, workspaceId).first<{ id: string }>();
+  if (!reserved) return c.json({ error: "agent_daily_limit", message: "This workspace has reached its 40 agent-run daily limit." }, 429);
   await writeSecurityAuditEvent(db, workspaceId, identity.id, "agent.run_started", "agent_run", runId, { agent_key: agentKey });
 
   try {
@@ -2964,6 +2983,22 @@ async function runDailyGscSync(env: Bindings): Promise<void> {
   }
 }
 
+async function runDailyMaintenance(env: Bindings): Promise<void> {
+  const db = env.DB;
+  if (!db) return;
+  try {
+    await db.batch([
+      db.prepare("DELETE FROM security_audit_events WHERE created_at < datetime('now', '-365 days')"),
+      db.prepare("DELETE FROM workspace_invitations WHERE expires_at < datetime('now', '-30 days') OR (accepted_at IS NOT NULL AND accepted_at < datetime('now', '-30 days')) OR (revoked_at IS NOT NULL AND revoked_at < datetime('now', '-30 days'))"),
+      db.prepare("DELETE FROM oauth_states WHERE expires_at < datetime('now', '-1 day') OR (consumed_at IS NOT NULL AND consumed_at < datetime('now', '-1 day'))"),
+      db.prepare("DELETE FROM gsc_sync_runs WHERE created_at < datetime('now', '-90 days')"),
+      db.prepare("DELETE FROM url_inspection_runs WHERE created_at < datetime('now', '-90 days')")
+    ]);
+  } catch (error) {
+    console.error("Scheduled WebScope retention cleanup failed", error);
+  }
+}
+
 app.onError((error, c) => {
   // Avoid returning internal exception details to clients.
   console.error("API request failed", error);
@@ -2975,6 +3010,6 @@ export { app };
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Bindings, context: ExecutionContext) {
-    context.waitUntil(runDailyGscSync(env));
+    context.waitUntil(Promise.all([runDailyGscSync(env), runDailyMaintenance(env)]));
   }
 };
