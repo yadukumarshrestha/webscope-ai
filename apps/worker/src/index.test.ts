@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import app, { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty } from "./index";
+import app from "./index";
+import { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty } from "./gsc-utils";
 
 describe("Worker API security boundary", () => {
   it("keeps the health endpoint public and minimal", async () => {
