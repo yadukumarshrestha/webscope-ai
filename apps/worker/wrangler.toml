@@ -17,4 +17,5 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "../../database/migrations"
 
 [triggers]
-crons = []
+# Daily read-only Search Console snapshot at 01:00 UTC (06:45 Nepal time).
+crons = ["0 1 * * *"]
