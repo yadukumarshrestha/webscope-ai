@@ -73,6 +73,7 @@ Implemented in the repository:
 - GSC query-to-keyword import with saved clicks, impressions, CTR and average-position metrics; no fabricated search volume.
 - Workspace email-bound invitations, role management and invitation revocation.
 - Append-only security audit log, 365-day deletion guard and scheduled maintenance cleanup.
+- Owner/admin workspace JSON export with credentials, DNS verification tokens, invitation hashes and provider secrets excluded; 500-row/table cap with truncation flag.
 - Repeatable English, Nepali and Hindi GEO/AEO prompt sets linked to manually sampled observations.
 - Local answer-readiness/entity evidence analysis; not a global answer-engine ranking.
 - Dashboard static export configuration for Cloudflare Pages; API remains a separate Worker.
@@ -88,7 +89,7 @@ Not implemented or not verified yet:
 - Repeatable multi-region/prompt GEO/AEO sampling and stronger evidence capture.
 - URL Inspection is indexed-version-only; live URL testing, sitemap mutation and indexing request writes are not implemented.
 - Durable async queues, LLM model routing, autonomous research schedules, Telegram/notifications and agent approval-to-patch export.
-- Account-level data export/deletion, global per-user/workspace abuse controls, and independent production security review.
+- Account-level user-data deletion/export, global per-user/workspace abuse controls, and independent production security review. Workspace-level export is available to owners/admins.
 - Actual Cloudflare Access, D1, Worker, Pages custom-domain and Google OAuth configuration; production sign-in and integration tests.
 
 This is not yet a production-deployed service. Never configure it to modify the SabdaSansar PHP website, Admin panel or database.
