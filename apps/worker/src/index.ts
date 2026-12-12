@@ -532,7 +532,8 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/connect", async (c) 
   const verifier = randomBase64Url(48);
   const challenge = await sha256Base64Url(verifier);
   const encryptedVerifier = await encryptText(verifier, c.env.TOKEN_ENCRYPTION_KEY);
-  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  // Use SQLite's datetime text format so the SQL expiry comparison is chronological.
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString().replace("T", " ").replace(/\\.\\d{3}Z$/, "");
 
   await db.prepare(
     `INSERT INTO oauth_states
