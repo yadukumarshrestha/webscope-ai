@@ -2321,6 +2321,8 @@ app.onError((error, c) => {
   return c.json({ error: "internal_error", message: "An unexpected error occurred." }, 500);
 });
 
+export { app };
+
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Bindings, context: ExecutionContext) {
