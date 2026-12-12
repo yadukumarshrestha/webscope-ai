@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
-import { extractHtmlPageSignals, isSameHostnamePage } from "./crawl-utils";
+import { extractHtmlPageSignals, extractInternalLinks, isSameHostnamePage } from "./crawl-utils";
 import { analyzeHtmlSnapshot, normalizePublicSiteUrl } from "@webscope/core";
 
 type Bindings = {
@@ -1452,6 +1452,7 @@ async function saveBrowserRunResults(
   const records = Array.isArray(result.records) ? result.records.slice(0, pageLimit) : [];
   const pageStatements: D1PreparedStatement[] = [];
   const issueStatements: D1PreparedStatement[] = [];
+  const linkStatements: D1PreparedStatement[] = [];
   let pagesCrawled = 0;
   let issueCount = 0;
   const seen = new Set<string>();
@@ -1485,6 +1486,14 @@ async function saveBrowserRunResults(
     ));
 
     if (signals && html) {
+      const internalLinks = extractInternalLinks(html, record.url, siteHostname, 200);
+      for (const link of internalLinks) {
+        linkStatements.push(db.prepare(
+          `INSERT OR IGNORE INTO audit_links
+            (id, audit_run_id, source_url, target_url, anchor_text, rel_nofollow)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(crypto.randomUUID(), auditRunId, record.url, link.targetUrl, link.anchorText, link.nofollow ? 1 : 0));
+      }
       const findings = analyzeHtmlSnapshot({ html, pageUrl: record.url });
       for (const finding of findings) {
         issueStatements.push(db.prepare(
@@ -1515,6 +1524,9 @@ async function saveBrowserRunResults(
   }
   for (let offset = 0; offset < issueStatements.length; offset += 50) {
     await db.batch(issueStatements.slice(offset, offset + 50));
+  }
+  for (let offset = 0; offset < linkStatements.length; offset += 50) {
+    await db.batch(linkStatements.slice(offset, offset + 50));
   }
 
   const issueTotal = issueStatements.length;
@@ -1678,6 +1690,83 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls", async (c) => {
      ORDER BY created_at DESC LIMIT 10`
   ).bind(workspaceId, siteId).all();
   return c.json({ crawls: runs.results ?? [] });
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId/links", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const auditRunId = c.req.param("auditRunId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const run = await getAuditRunForWorkspace(db, workspaceId, siteId, auditRunId);
+  if (!run || run.provider !== "cloudflare-browser-run" || run.status !== "completed") {
+    return c.json({ error: "not_found", message: "Completed crawl run not found." }, 404);
+  }
+  const summary = await db.prepare(
+    `SELECT COUNT(*) AS link_count,
+            COUNT(DISTINCT target_url) AS unique_targets,
+            COUNT(DISTINCT source_url) AS source_pages,
+            SUM(CASE WHEN rel_nofollow = 1 THEN 1 ELSE 0 END) AS nofollow_count
+     FROM audit_links WHERE audit_run_id = ?`
+  ).bind(auditRunId).first<{
+    link_count: number; unique_targets: number; source_pages: number; nofollow_count: number;
+  }>();
+  const links = await db.prepare(
+    `SELECT source_url, target_url, anchor_text, rel_nofollow
+     FROM audit_links WHERE audit_run_id = ?
+     ORDER BY source_url, target_url LIMIT 1000`
+  ).bind(auditRunId).all();
+  return c.json({
+    summary: summary ?? { link_count: 0, unique_targets: 0, source_pages: 0, nofollow_count: 0 },
+    links: links.results ?? [],
+    measurement: "same_hostname_links_from_crawled_html",
+    limitation: "Only links in returned HTML pages are counted. This is not a full-site graph when the crawl page limit is reached."
+  });
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId/export.csv", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const auditRunId = c.req.param("auditRunId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const run = await getAuditRunForWorkspace(db, workspaceId, siteId, auditRunId);
+  if (!run || run.provider !== "cloudflare-browser-run" || run.status !== "completed") {
+    return c.json({ error: "not_found", message: "Completed crawl run not found." }, 404);
+  }
+  const pages = await db.prepare(
+    `SELECT 'page' AS record_type, url, crawl_status AS status, http_status,
+            title, description, canonical_url, word_count, h1_count,
+            NULL AS rule_id, NULL AS severity, NULL AS recommendation
+     FROM audit_pages WHERE audit_run_id = ?`
+  ).bind(auditRunId).all();
+  const issues = await db.prepare(
+    `SELECT 'issue' AS record_type, url, NULL AS status, NULL AS http_status,
+            title, NULL AS description, NULL AS canonical_url, NULL AS word_count,
+            NULL AS h1_count, rule_id, severity, recommendation
+     FROM audit_issues WHERE audit_run_id = ?`
+  ).bind(auditRunId).all();
+  const columns = ["record_type", "url", "status", "http_status", "title", "description", "canonical_url", "word_count", "h1_count", "rule_id", "severity", "recommendation"];
+  const csvCell = (value: unknown) => {
+    let textValue = value === null || value === undefined ? "" : String(value);
+    // Prevent spreadsheet formula execution when CSV is opened in Excel/Sheets.
+    if (/^[\s]*[=+@-]/.test(textValue)) textValue = "'" + textValue;
+    return '"' + textValue.replace(/"/g, '""') + '"';
+  };
+  const rows = [...(pages.results ?? []), ...(issues.results ?? [])] as Array<Record<string, unknown>>;
+  const csv = [columns.join(","), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(","))].join("\r\n");
+  return new Response("\uFEFF" + csv, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="webscope-audit-${auditRunId}.csv"`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff"
+    }
+  });
 });
 
 app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId", async (c) => {
