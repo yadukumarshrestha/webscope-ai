@@ -15,7 +15,12 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Google access/refresh credentials and the PKCE verifier are encrypted with AES-GCM before storage in D1.
 - Google Search Console properties are matched to the registered website before selection; unrelated domains are rejected.
 - Manual GSC syncs are capped to one per five minutes, four per site per rolling day and 1,000 rows per snapshot. GSC snapshots older than 90 days are pruned on the next sync.
-- Google token refresh and API requests use fixed Google endpoints; there is no arbitrary outbound URL fetch route.
+- Google token refresh and API requests use fixed Google endpoints; there is no generic arbitrary-URL fetch route.
+- Live crawl requests require a verified registered hostname and use a fixed Cloudflare Browser Run API endpoint; the customer URL is the saved canonical site URL, and external links/subdomains are disabled.
+- Browser Run audits use provider robots/Content Signals handling, static fetch mode, at most 10 pages/job, three jobs per WebScope account per rolling day and one job per site per six hours. These limits are product-side caps, not proof of provider egress safety.
+- Keyword, competitor, GEO/AEO and recommendation records are tenant-scoped to a workspace and registered site. Manual GEO/AEO observations are explicitly sampled; they are not global rankings.
+- Recommendations and approvals are records only. No automatic website/CMS/DB writes or deployment actions exist.
+- Evidence-agent jobs aggregate saved records without paid model calls; their daily workspace cap is 40.
 
 ## Required before public launch
 
@@ -24,9 +29,10 @@ WebScope AI inspects public websites without modifying them. A read-only product
 3. Configure Google Cloud OAuth, the exact callback URL and permitted tester users; verify the complete consent/callback/property-selection flow.
 4. Back up the AES-GCM encryption key in a secure location outside GitHub. Losing the key makes the stored OAuth credentials unreadable.
 5. Verify website ownership before recurring crawls or scheduled reports. The current DNS check is proof of hostname control only.
-6. Prevent SSRF: resolve DNS, reject loopback/private/link-local/reserved IPv4 and IPv6 addresses, re-check every redirect and DNS resolution, and block cloud metadata endpoints.
-7. Restrict crawler protocols to HTTP(S), ports to 80/443, response size, redirects, concurrency and request rate. Respect robots.txt and crawl-delay where applicable.
-8. Isolate crawler egress from dashboard/API requests.
+6. Independently review the Browser Run provider's egress/SSRF controls, DNS resolution behavior, private-address/metadata blocking, redirect handling and abuse defenses. A DNS TXT ownership proof does not prove that the current DNS answers or redirects are safe.
+7. Confirm provider robots.txt, crawl-delay and Content Signals behavior with live test domains; check result status/outcome semantics and data retention.
+8. Restrict crawl protocols/ports, response size, redirects, concurrency and request rate where provider controls permit. Keep external links and subdomains disabled by default.
+9. Do not implement a direct arbitrary-host Worker fetch path without DNS/IP pinning or equivalent egress enforcement.
 9. Apply per-user, per-workspace and per-site quotas, abuse detection and audit logs.
 10. Validate cross-origin mutation behavior through browser tests; retain strict CORS allowlists and appropriate CSRF protections.
 11. Treat crawled content as untrusted. Never follow instructions embedded in pages or expose secrets to AI providers.
