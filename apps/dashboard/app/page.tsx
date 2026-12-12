@@ -18,6 +18,9 @@ type Site = {
   created_at?: string;
   gsc_status: string | null;
   gsc_property: string | null;
+  verification_token: string | null;
+  verification_method: string;
+  verified_at: string | null;
 };
 type GscProperty = { site_url: string; permission_level: string };
 type GscQueryRow = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
@@ -223,6 +226,58 @@ export default function Home() {
     }
   };
 
+  const copyText = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage("Copied to clipboard.");
+    } catch {
+      setErrorMessage("Clipboard access is unavailable. Select and copy the DNS value manually.");
+    }
+  };
+
+  const generateVerificationToken = async (siteId: string) => {
+    if (!selectedWorkspaceId) return;
+    setBusySiteId(siteId);
+    setErrorMessage("");
+    try {
+      const result = await apiRequest<{ verification_token: string }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/verification-token`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      setSites((current) => current.map((site) => site.id === siteId
+        ? { ...site, verification_token: result.verification_token, verification_status: "unverified", verified_at: null }
+        : site));
+      setMessage("DNS ownership challenge generated.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not generate the verification challenge.");
+    } finally {
+      setBusySiteId("");
+    }
+  };
+
+  const verifySiteOwnership = async (siteId: string) => {
+    if (!selectedWorkspaceId) return;
+    setBusySiteId(siteId);
+    setErrorMessage("");
+    setMessage("");
+    try {
+      const result = await apiRequest<{ verified: boolean; message?: string }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/verify`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      if (result.verified) {
+        await loadSites(selectedWorkspaceId);
+        setMessage("Website ownership verified. The site is now eligible for future verified-site features.");
+      } else {
+        setMessage(result.message || "DNS record not found yet. Add the TXT record and retry after propagation.");
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "DNS ownership verification failed.");
+    } finally {
+      setBusySiteId("");
+    }
+  };
+
   const connectSearchConsole = async (siteId: string) => {
     if (!selectedWorkspaceId) return;
     setBusySiteId(siteId);
@@ -413,8 +468,33 @@ export default function Home() {
                   <div className="site-row">
                     <div className="site-avatar"><Globe2 size={19}/></div>
                     <div className="site-details"><strong>{site.label || site.hostname}</strong><a href={site.canonical_url} target="_blank" rel="noreferrer">{site.canonical_url} <ExternalLink size={11}/></a></div>
-                    <span className="site-badge"><span/> {site.verification_status}</span>
+                    <span className={site.verification_status === "verified" ? "site-badge site-badge-verified" : "site-badge"}><span/> {site.verification_status}</span>
                   </div>
+                  {site.verification_status !== "verified" && (
+                    <div className="ownership-panel">
+                      <div className="ownership-heading"><ShieldCheck size={15}/><strong>Verify website ownership</strong></div>
+                      <p>Add this DNS TXT record to your domain's DNS settings. WebScope will only check the TXT record; it will not fetch or change your website.</p>
+                      {site.verification_token ? (
+                        <div className="dns-records">
+                          <div className="dns-record">
+                            <div><label>TXT record name</label><code>_webscope-verify.{site.hostname}</code></div>
+                            <button className="icon-button" onClick={() => void copyText(`_webscope-verify.${site.hostname}`)} aria-label="Copy TXT record name">Copy</button>
+                          </div>
+                          <div className="dns-record">
+                            <div><label>TXT record value</label><code>webscope-verification={site.verification_token}</code></div>
+                            <button className="icon-button" onClick={() => void copyText(`webscope-verification=${site.verification_token}`)} aria-label="Copy TXT record value">Copy</button>
+                          </div>
+                          <button className="primary-small" disabled={busySiteId === site.id} onClick={() => void verifySiteOwnership(site.id)}>
+                            {busySiteId === site.id ? <LoaderCircle className="spin" size={13}/> : <ShieldCheck size={13}/>} Verify DNS record
+                          </button>
+                        </div>
+                      ) : (
+                        <button className="primary-small" disabled={busySiteId === site.id || selectedWorkspace?.role === "viewer"} onClick={() => void generateVerificationToken(site.id)}>
+                          {busySiteId === site.id ? <LoaderCircle className="spin" size={13}/> : <Plus size={13}/>} Generate DNS challenge
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="site-integrations">
                     {site.gsc_property ? (
                       <>
