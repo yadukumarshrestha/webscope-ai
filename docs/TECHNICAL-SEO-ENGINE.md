@@ -2,6 +2,8 @@
 
 ## Current capability
 
+The Dashboard includes a local HTML snapshot analyzer. Select an exported `.html` or `.htm` file (maximum 512 KiB) and enter the page URL it represents. The browser reads the file locally and runs the shared deterministic rules. The file is not uploaded to the Worker or stored in D1.
+
 The shared core package provides `analyzeHtmlSnapshot`, a deterministic analyzer for a supplied HTML snapshot. It checks:
 
 - Missing, empty, duplicate and potentially long title/description metadata.
