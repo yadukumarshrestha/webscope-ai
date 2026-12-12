@@ -112,7 +112,8 @@ export function normalizePublicSiteUrl(input: string): string {
   if (url.username || url.password) throw new Error("URLs containing credentials are not allowed.");
   if (url.port && !["80", "443"].includes(url.port)) throw new Error("Non-standard ports are not supported.");
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
-  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal")) {
+  if (!hostname || !hostname.includes(".") || hostname === "localhost" ||
+      [".localhost", ".local", ".internal", ".test", ".example", ".invalid", ".onion"].some((suffix) => hostname.endsWith(suffix))) {
     throw new Error("Local or internal hostnames are not allowed.");
   }
   if (hostname.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) {
