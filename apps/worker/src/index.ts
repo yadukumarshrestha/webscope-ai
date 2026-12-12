@@ -72,11 +72,15 @@ function validWorkspaceName(value: unknown): value is string {
   return typeof value === "string" && value.trim().length >= 2 && value.trim().length <= 80;
 }
 
-async function readJson(c: { req: { header(name: string): string | undefined; json(): Promise<unknown> } }): Promise<Record<string, unknown> | null> {
+async function readJson(c: { req: { header(name: string): string | undefined; text(): Promise<string> } }): Promise<Record<string, unknown> | null> {
   const contentType = c.req.header("Content-Type") ?? "";
   if (!contentType.toLowerCase().includes("application/json")) return null;
+  const contentLength = Number(c.req.header("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 16384) return null;
   try {
-    const body = await c.req.json();
+    const raw = await c.req.text();
+    if (new TextEncoder().encode(raw).byteLength > 16384) return null;
+    const body: unknown = JSON.parse(raw);
     return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
   } catch {
     return null;
@@ -172,6 +176,7 @@ app.use("/api/v1/*", async (c, next) => {
 
   c.set("identity", { id: subject, email, displayName });
   await next();
+  c.header("Cache-Control", "no-store");
 });
 
 app.get("/api/v1/me", (c) => {
@@ -281,8 +286,11 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
     await db.prepare(
       "INSERT INTO sites (id, workspace_id, hostname, canonical_url, label) VALUES (?, ?, ?, ?, ?)"
     ).bind(siteId, workspaceId, hostname, canonicalUrl, label).run();
-  } catch {
-    return c.json({ error: "site_already_registered", message: "This hostname may already be registered in the workspace." }, 409);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed: sites.workspace_id, sites.hostname")) {
+      return c.json({ error: "site_already_registered", message: "This hostname is already registered in the workspace." }, 409);
+    }
+    throw error;
   }
 
   return c.json({
