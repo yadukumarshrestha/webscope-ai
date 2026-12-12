@@ -125,6 +125,29 @@ async function readJson(c: { req: { header(name: string): string | undefined; ra
   }
 }
 
+async function writeSecurityAuditEvent(
+  db: D1Database,
+  workspaceId: string | null,
+  actorUserId: string | null,
+  action: string,
+  resourceType: string,
+  resourceId: string | null,
+  metadata: Record<string, unknown> = {}
+): Promise<void> {
+  await db.prepare(
+    `INSERT INTO security_audit_events
+      (id, workspace_id, actor_user_id, action, resource_type, resource_id, metadata_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    crypto.randomUUID(), workspaceId, actorUserId, action.slice(0, 80),
+    resourceType.slice(0, 80), resourceId, JSON.stringify(metadata).slice(0, 4000)
+  ).run();
+}
+
+function normalizeAccountEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
 async function findMembership(db: D1Database, workspaceId: string, userId: string): Promise<Membership | null> {
   return db.prepare(
     `SELECT m.role, w.name AS workspace_name
@@ -414,6 +437,188 @@ app.use("/api/v1/*", async (c, next) => {
   c.set("identity", { id: subject, email, displayName });
   await next();
   c.header("Cache-Control", "no-store");
+});
+
+
+// Workspace governance: owner/admin member directory and one-time email-bound invitations.
+app.get("/api/v1/workspaces/:workspaceId/members", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Only owners and admins can manage workspace members." }, 403);
+  }
+  const members = await db.prepare(
+    `SELECT u.id AS user_id, u.email, u.display_name, m.role, m.created_at AS joined_at
+     FROM workspace_members m
+     INNER JOIN users u ON u.id = m.user_id
+     WHERE m.workspace_id = ?
+     ORDER BY CASE m.role WHEN 'owner' THEN 1 WHEN 'admin' THEN 2 WHEN 'analyst' THEN 3 ELSE 4 END, u.email
+     LIMIT 200`
+  ).bind(workspaceId).all();
+  const invitations = await db.prepare(
+    `SELECT id, email_normalized AS email, role, expires_at, accepted_at, revoked_at, created_at
+     FROM workspace_invitations
+     WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')
+     ORDER BY created_at DESC LIMIT 100`
+  ).bind(workspaceId).all();
+  return c.json({ members: members.results ?? [], invitations: invitations.results ?? [] });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/invitations", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Only owners and admins can invite workspace members." }, 403);
+  }
+  const body = await readJson(c);
+  const email = typeof body?.email === "string" ? normalizeAccountEmail(body.email) : "";
+  const role = typeof body?.role === "string" ? body.role : "viewer";
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !["admin", "analyst", "viewer"].includes(role)) {
+    return c.json({ error: "invalid_invitation", message: "Provide a valid email address and a role of admin, analyst or viewer." }, 400);
+  }
+  if (membership.role === "admin" && role === "admin") {
+    return c.json({ error: "role_not_allowed", message: "Admins may invite analysts and viewers; only an owner can invite another admin." }, 403);
+  }
+
+  const user = await db.prepare("SELECT id FROM users WHERE lower(email) = ? LIMIT 1")
+    .bind(email).first<{ id: string }>();
+  if (user) {
+    const existing = await findMembership(db, workspaceId, user.id);
+    if (existing) return c.json({ error: "already_a_member", message: "This account is already a member of the workspace." }, 409);
+  }
+
+  const existingInvite = await db.prepare(
+    `SELECT id FROM workspace_invitations
+     WHERE workspace_id = ? AND email_normalized = ? AND accepted_at IS NULL
+       AND revoked_at IS NULL AND expires_at > datetime('now') LIMIT 1`
+  ).bind(workspaceId, email).first<{ id: string }>();
+  if (existingInvite) return c.json({ error: "invitation_pending", message: "An active invitation already exists for this email." }, 409);
+
+  const rawToken = randomBase64Url(32);
+  const tokenHash = await sha256Base64Url(rawToken);
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString().slice(0, 19).replace("T", " ");
+  await db.prepare(
+    `INSERT INTO workspace_invitations
+      (id, workspace_id, email_normalized, role, token_hash, created_by, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, workspaceId, email, role, tokenHash, identity.id, expiresAt).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "workspace.invitation_created", "workspace_invitation", id, { email, role });
+  return c.json({
+    invitation: { id, email, role, expires_at: expiresAt },
+    invitation_token: rawToken,
+    delivery: "manual_copy",
+    message: "Copy this one-time token and send it only to the invited email address. WebScope does not send email."
+  }, 201);
+});
+
+app.post("/api/v1/invitations/accept", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const body = await readJson(c);
+  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  if (token.length < 20 || token.length > 256) return c.json({ error: "invalid_invitation", message: "Provide the one-time invitation token." }, 400);
+  const tokenHash = await sha256Base64Url(token);
+  const invitation = await db.prepare(
+    `UPDATE workspace_invitations
+     SET accepted_at = datetime('now'), accepted_by = ?
+     WHERE token_hash = ? AND email_normalized = ? AND accepted_at IS NULL
+       AND revoked_at IS NULL AND expires_at > datetime('now')
+     RETURNING id, workspace_id, role, email_normalized`
+  ).bind(identity.id, tokenHash, normalizeAccountEmail(identity.email)).first<{
+    id: string; workspace_id: string; role: string; email_normalized: string;
+  }>();
+  if (!invitation) {
+    return c.json({ error: "invitation_invalid_or_expired", message: "This invitation is invalid, expired, revoked, already used, or does not match your signed-in email." }, 410);
+  }
+  const added = await db.prepare(
+    "INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role) VALUES (?, ?, ?)"
+  ).bind(invitation.workspace_id, identity.id, invitation.role).run();
+  if (!added.meta.changes) {
+    return c.json({ error: "already_a_member", message: "This account is already a member of the workspace." }, 409);
+  }
+  await writeSecurityAuditEvent(db, invitation.workspace_id, identity.id, "workspace.invitation_accepted", "workspace_invitation", invitation.id, { role: invitation.role });
+  return c.json({ accepted: true, workspace_id: invitation.workspace_id, role: invitation.role });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/invitations/:invitationId/revoke", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const invitationId = c.req.param("invitationId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin"].includes(membership.role)) return c.json({ error: "forbidden", message: "Only owners and admins can revoke invitations." }, 403);
+  const changed = await db.prepare(
+    `UPDATE workspace_invitations SET revoked_at = datetime('now')
+     WHERE id = ? AND workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL`
+  ).bind(invitationId, workspaceId).run();
+  if (!changed.meta.changes) return c.json({ error: "not_found_or_used", message: "Active invitation not found." }, 404);
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "workspace.invitation_revoked", "workspace_invitation", invitationId);
+  return c.json({ revoked: true });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/members/:memberUserId/role", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const memberUserId = c.req.param("memberUserId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (membership.role !== "owner") return c.json({ error: "forbidden", message: "Only the workspace owner can change member roles." }, 403);
+  const body = await readJson(c);
+  const role = typeof body?.role === "string" ? body.role : "";
+  if (!["admin", "analyst", "viewer"].includes(role)) return c.json({ error: "invalid_role", message: "Role must be admin, analyst or viewer." }, 400);
+  const target = await db.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+    .bind(workspaceId, memberUserId).first<{ role: string }>();
+  if (!target) return c.json({ error: "member_not_found", message: "Workspace member not found." }, 404);
+  if (target.role === "owner") return c.json({ error: "owner_role_protected", message: "The workspace owner role cannot be reassigned through this endpoint." }, 409);
+  await db.prepare("UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND user_id = ?")
+    .bind(role, workspaceId, memberUserId).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "workspace.member_role_changed", "workspace_member", memberUserId, { from: target.role, to: role });
+  return c.json({ member_user_id: memberUserId, role });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/members/:memberUserId/remove", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const memberUserId = c.req.param("memberUserId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (membership.role !== "owner") return c.json({ error: "forbidden", message: "Only the workspace owner can remove members." }, 403);
+  const target = await db.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+    .bind(workspaceId, memberUserId).first<{ role: string }>();
+  if (!target) return c.json({ error: "member_not_found", message: "Workspace member not found." }, 404);
+  if (target.role === "owner") return c.json({ error: "owner_protected", message: "The workspace owner cannot be removed." }, 409);
+  await db.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+    .bind(workspaceId, memberUserId).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "workspace.member_removed", "workspace_member", memberUserId, { previous_role: target.role });
+  return c.json({ removed: true });
+});
+
+app.get("/api/v1/workspaces/:workspaceId/audit-events", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin"].includes(membership.role)) return c.json({ error: "forbidden", message: "Only owners and admins can view the security audit trail." }, 403);
+  const events = await db.prepare(
+    `SELECT e.id, e.actor_user_id, u.email AS actor_email, e.action,
+            e.resource_type, e.resource_id, e.metadata_json, e.created_at
+     FROM security_audit_events e
+     LEFT JOIN users u ON u.id = e.actor_user_id
+     WHERE e.workspace_id = ? ORDER BY e.created_at DESC LIMIT 200`
+  ).bind(workspaceId).all();
+  return c.json({ events: events.results ?? [], immutable: true, retention_days: 365 });
 });
 
 app.get("/api/v1/me", (c) => {
