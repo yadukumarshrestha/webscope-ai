@@ -1142,7 +1142,8 @@ async function browserRunRequest<T>(
   init: RequestInit = {}
 ): Promise<BrowserRunApiResponse<T>> {
   if (!browserRunConfigured(env)) throw new Error("browser_run_not_configured");
-  const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(env.CLOUDFLARE_ACCOUNT_ID!)}/browser-run/${path.replace(/^\\/+/, "")}`);
+  const routePath = path.split("/").filter(Boolean).join("/");
+  const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(env.CLOUDFLARE_ACCOUNT_ID!)}/browser-run/${routePath}`);
   const response = await fetch(url.toString(), {
     ...init,
     headers: {
