@@ -1,0 +1,16 @@
+{
+  "name": "webscope-ai",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@9.15.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "pnpm --filter @webscope/dashboard dev",
+    "dev:worker": "pnpm --filter @webscope/worker dev",
+    "build": "pnpm --filter @webscope/dashboard build",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
