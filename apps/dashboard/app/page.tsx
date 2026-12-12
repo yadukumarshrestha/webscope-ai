@@ -24,7 +24,21 @@ type Site = {
 };
 type GscProperty = { site_url: string; permission_level: string };
 type GscQueryRow = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
-type GscReport = { start_date: string; end_date: string; rows: GscQueryRow[] };
+type GscReport = {
+  sync_run: { id: string; status: string; row_count: number; source: string; data_state: string };
+  start_date: string;
+  end_date: string;
+  rows: GscQueryRow[];
+};
+type GscSyncRun = {
+  id: string;
+  dimension: string;
+  start_date: string;
+  end_date: string;
+  status: "running" | "completed" | "failed";
+  row_count: number;
+  created_at: string;
+};
 type AuthState = "loading" | "signed_out" | "ready" | "config_required" | "error";
 type ApiErrorBody = { error?: string; message?: string };
 
@@ -74,6 +88,7 @@ export default function Home() {
   const [gscSelections, setGscSelections] = useState<Record<string, string>>({});
   const [loadingPropertiesFor, setLoadingPropertiesFor] = useState("");
   const [queryReports, setQueryReports] = useState<Record<string, GscReport>>({});
+  const [syncHistory, setSyncHistory] = useState<Record<string, GscSyncRun[]>>({});
   const [loadingReportFor, setLoadingReportFor] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
@@ -347,11 +362,20 @@ export default function Home() {
     setErrorMessage("");
     try {
       const result = await apiRequest<GscReport>(
-        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/performance?startDate=${startDate}&endDate=${endDate}&dimension=query`
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/sync`,
+        {
+          method: "POST",
+          body: JSON.stringify({ start_date: startDate, end_date: endDate, dimension: "query" })
+        }
       );
       setQueryReports((current) => ({ ...current, [siteId]: result }));
+      const history = await apiRequest<{ sync_runs: GscSyncRun[] }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/sync-runs`
+      );
+      setSyncHistory((current) => ({ ...current, [siteId]: history.sync_runs }));
+      setMessage(`Saved ${result.sync_run.row_count} Search Console query rows to this workspace.`);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not load the Search Console report.");
+      setErrorMessage(error instanceof Error ? error.message : "Could not save the Search Console report.");
     } finally {
       setLoadingReportFor("");
     }
@@ -500,9 +524,9 @@ export default function Home() {
                       <>
                         <span className="gsc-connected"><CheckCircle2 size={13}/> Search Console · {site.gsc_property}</span>
                         {selectedWorkspace?.role !== "viewer" && <button className="text-link" onClick={() => void loadGscProperties(site.id)}>Change property</button>}
-                        <button className="text-link" disabled={loadingReportFor === site.id} onClick={() => void loadQueryReport(site.id)}>
-                          {loadingReportFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Activity size={13}/>} Load query report
-                        </button>
+                        {selectedWorkspace?.role !== "viewer" && <button className="text-link" disabled={loadingReportFor === site.id} onClick={() => void loadQueryReport(site.id)}>
+                          {loadingReportFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Activity size={13}/>} Sync & save report
+                        </button>}
                       </>
                     ) : site.gsc_status === "connected" ? (
                       <>
@@ -520,10 +544,18 @@ export default function Home() {
                   {queryReports[site.id] && (
                     <div className="gsc-report">
                       <div className="gsc-report-heading">
-                        <div><strong>Search queries</strong><span>{queryReports[site.id].start_date} — {queryReports[site.id].end_date} · Google-reported data</span></div>
+                        <div><strong>Search queries · Saved snapshot</strong><span>{queryReports[site.id].start_date} — {queryReports[site.id].end_date} · Google-reported data · {queryReports[site.id].sync_run.row_count} rows saved</span></div>
                         <button className="icon-button" onClick={() => setQueryReports((current) => { const next = { ...current }; delete next[site.id]; return next; })} aria-label="Close query report"><X size={14}/></button>
                       </div>
                       <p className="gsc-delay-note">Recent Search Console data can be delayed or incomplete. This report excludes the latest three calendar days.</p>
+                      {syncHistory[site.id] && syncHistory[site.id].length > 0 && (
+                        <div className="sync-history">
+                          <strong>Recent sync history</strong>
+                          {syncHistory[site.id].slice(0, 5).map((run) => (
+                            <span key={run.id}>{run.dimension} · {run.start_date} to {run.end_date} · {run.row_count} rows · {run.status}</span>
+                          ))}
+                        </div>
+                      )}
                       {queryReports[site.id].rows.length === 0 ? <p className="site-muted">No query rows were returned for this date range.</p> : (
                         <div className="gsc-table-wrap"><table className="gsc-table">
                           <thead><tr><th>Query</th><th>Clicks</th><th>Impressions</th><th>CTR</th><th>Position</th></tr></thead>
