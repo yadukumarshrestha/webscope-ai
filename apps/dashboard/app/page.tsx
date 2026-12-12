@@ -171,6 +171,7 @@ export default function Home() {
       site_missing: "The website was removed before Google finished connecting.",
       not_configured: "Google OAuth is not fully configured on the API.",
       token_exchange_failed: "Google could not complete the authorization exchange. Try connecting again.",
+      scope_missing: "Google did not grant the required read-only Search Console permission. Connect again and approve the requested permission.",
       callback_failed: "Google connection could not be completed. Try again."
     };
     const text = messages[result] ?? "Google Search Console connection returned an unexpected status.";
