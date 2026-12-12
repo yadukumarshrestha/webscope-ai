@@ -2193,10 +2193,137 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/runs", async (c) =
 
 app.notFound((c) => c.json({ error: "not_found", message: "The requested API route does not exist." }, 404));
 
+
+async function runDailyGscSync(env: Bindings): Promise<void> {
+  const db = env.DB;
+  if (!db || !env.TOKEN_ENCRYPTION_KEY || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return;
+
+  const targets = await db.prepare(
+    `SELECT i.workspace_id, i.site_id, i.id AS integration_id,
+            i.external_account_ref AS property_url, s.hostname,
+            w.owner_user_id AS requested_by
+     FROM integrations i
+     INNER JOIN sites s ON s.id = i.site_id AND s.workspace_id = i.workspace_id
+     INNER JOIN workspaces w ON w.id = i.workspace_id
+     WHERE i.provider = 'google-search-console'
+       AND i.status = 'connected'
+       AND i.external_account_ref IS NOT NULL
+     ORDER BY COALESCE(i.last_synced_at, '1970-01-01 00:00:00') ASC
+     LIMIT 15`
+  ).all<{
+    workspace_id: string;
+    site_id: string;
+    integration_id: string;
+    property_url: string;
+    hostname: string;
+    requested_by: string;
+  }>();
+
+  const endDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const startDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  for (const target of targets.results ?? []) {
+    let syncRunId = "";
+    try {
+      if (!target.requested_by || !isRelatedSearchConsoleProperty(target.hostname, target.property_url)) continue;
+      const access = await getGscAccessToken(env, db, target.workspace_id, target.site_id);
+      if (!access || access.integration.external_account_ref !== target.property_url) continue;
+
+      await db.prepare(
+        "DELETE FROM gsc_sync_runs WHERE site_id = ? AND created_at < datetime('now', '-90 days')"
+      ).bind(target.site_id).run();
+
+      syncRunId = crypto.randomUUID();
+      const reserved = await db.prepare(
+        `INSERT INTO gsc_sync_runs
+          (id, workspace_id, site_id, requested_by, property_url, dimension, start_date, end_date, status)
+         SELECT ?, ?, ?, ?, ?, 'query', ?, ?, 'running'
+         WHERE NOT EXISTS (
+           SELECT 1 FROM gsc_sync_runs
+           WHERE site_id = ? AND created_at >= datetime('now', '-5 minutes')
+         )
+         AND (
+           SELECT COUNT(*) FROM gsc_sync_runs
+           WHERE site_id = ? AND created_at >= datetime('now', '-1 day')
+         ) < 4
+         RETURNING id`
+      ).bind(
+        syncRunId, target.workspace_id, target.site_id, target.requested_by,
+        target.property_url, startDate, endDate, target.site_id, target.site_id
+      ).first<{ id: string }>();
+      if (!reserved) continue;
+
+      const endpoint = new URL(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(target.property_url)}/searchAnalytics/query`);
+      const providerResponse = await fetch(endpoint.toString(), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${access.accessToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: JSON.stringify({ startDate, endDate, dimensions: ["query"], rowLimit: 1000 }),
+        redirect: "error"
+      });
+
+      if (!providerResponse.ok) {
+        await db.prepare(
+          "UPDATE gsc_sync_runs SET status = 'failed', error_code = ?, completed_at = datetime('now') WHERE id = ?"
+        ).bind(providerResponse.status === 429 ? "google_quota_exceeded" : "provider_error", syncRunId).run();
+        continue;
+      }
+
+      const data = await providerResponse.json() as { rows?: GscSyncRow[] };
+      const rows = Array.isArray(data.rows) ? data.rows.slice(0, 1000) : [];
+      for (let offset = 0; offset < rows.length; offset += 100) {
+        const chunk = rows.slice(offset, offset + 100);
+        const statements = await Promise.all(chunk.map(async (row, index) => {
+          const keysJson = JSON.stringify(Array.isArray(row.keys) ? row.keys : []);
+          const rowKey = await sha256Base64Url(keysJson);
+          return db.prepare(
+            `INSERT INTO gsc_performance_rows
+              (id, sync_run_id, row_key, keys_json, clicks, impressions, ctr, position)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(
+            `${syncRunId}-${offset + index}`, syncRunId, rowKey, keysJson,
+            Number.isFinite(row.clicks) ? row.clicks : 0,
+            Number.isFinite(row.impressions) ? row.impressions : 0,
+            Number.isFinite(row.ctr) ? row.ctr : 0,
+            Number.isFinite(row.position) ? row.position : 0
+          );
+        }));
+        await db.batch(statements);
+      }
+
+      await db.batch([
+        db.prepare(
+          "UPDATE gsc_sync_runs SET status = 'completed', row_count = ?, completed_at = datetime('now') WHERE id = ?"
+        ).bind(rows.length, syncRunId),
+        db.prepare(
+          "UPDATE integrations SET last_synced_at = datetime('now') WHERE id = ?"
+        ).bind(target.integration_id)
+      ]);
+    } catch {
+      if (syncRunId) {
+        await db.prepare(
+          "DELETE FROM gsc_performance_rows WHERE sync_run_id = ?"
+        ).bind(syncRunId).run();
+        await db.prepare(
+          "UPDATE gsc_sync_runs SET status = 'failed', error_code = 'scheduled_sync_failed', completed_at = datetime('now') WHERE id = ? AND status = 'running'"
+        ).bind(syncRunId).run();
+      }
+    }
+  }
+}
+
 app.onError((error, c) => {
   // Avoid returning internal exception details to clients.
   console.error("API request failed", error);
   return c.json({ error: "internal_error", message: "An unexpected error occurred." }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(_controller: ScheduledController, env: Bindings, context: ExecutionContext) {
+    context.waitUntil(runDailyGscSync(env));
+  }
+};
