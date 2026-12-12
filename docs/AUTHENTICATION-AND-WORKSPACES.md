@@ -24,6 +24,8 @@ When Access configuration is missing, protected routes return `503` (fail closed
 
 The workspace owner cannot be removed or demoted through the member-management API.
 
+Workspace export is limited to 500 rows per table. The returned JSON includes a `truncated` flag when one or more table limits are reached. OAuth credentials, PKCE state, DNS verification tokens, invitation hashes, Access assertions and provider secrets are never included. The export is a workspace data package; it is not a complete user-account export.
+
 ## Routes
 
 All routes below except health and API metadata require a valid Access JWT and configured D1.
@@ -44,6 +46,7 @@ All routes below except health and API metadata require a valid Access JWT and c
 - `POST /api/v1/workspaces/:workspaceId/members/:memberUserId/role` — owner-only role change.
 - `POST /api/v1/workspaces/:workspaceId/members/:memberUserId/remove` — owner-only member removal.
 - `GET /api/v1/workspaces/:workspaceId/audit-events` — owner/admin audit event history (latest 200).
+- `GET /api/v1/workspaces/:workspaceId/export.json` — owner/admin workspace JSON export.
 
 WebScope does not send invitation email. The inviter shares the token using a secure channel; the invited person signs in using the exact invited email and accepts it from `/invite/accept`.
 
@@ -68,5 +71,5 @@ Replace the placeholder D1 database ID in `apps/worker/wrangler.toml` before rem
 
 - Configure Cloudflare Access and test role boundaries with separate real identities.
 - Add global per-user/workspace rate limits and stronger abuse monitoring.
-- Provide account-level data export/deletion and a full data lifecycle policy.
+- Provide account-level data export/deletion and a full data lifecycle policy. Workspace-level JSON export is implemented for owners/admins.
 - Do not deploy the API for public use until Access, D1, Google OAuth secrets and the independent live-crawler security review are complete.
