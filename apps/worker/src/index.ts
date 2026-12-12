@@ -1939,7 +1939,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/:agentKey/run", a
     await db.prepare(
       "UPDATE agent_runs SET status = ?, output_json = ?, evidence_json = ?, completed_at = datetime('now') WHERE id = ?"
     ).bind(status, JSON.stringify(finalOutput), JSON.stringify(evidence), runId).run();
-    return c.json({ run: { id: runId, ...finalOutput, evidence } }, status === "completed" ? 200 : 409);
+    return c.json({ run: { id: runId, ...finalOutput, evidence } });
   } catch {
     await db.prepare(
       "UPDATE agent_runs SET status = 'failed', error_code = 'agent_execution_failed', completed_at = datetime('now') WHERE id = ?"
@@ -1955,6 +1955,9 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/runs", async (c) =
   const siteId = c.req.param("siteId");
   const membership = await findMembership(db, workspaceId, identity.id);
   if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
   const runs = await db.prepare(
     `SELECT id, agent_key, status, output_json, evidence_json, error_code, created_at, completed_at
      FROM agent_runs WHERE workspace_id = ? AND site_id = ?
