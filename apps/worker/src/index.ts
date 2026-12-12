@@ -1696,6 +1696,62 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections", async 
   }
 });
 
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sitemaps", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id, hostname FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string; hostname: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
+  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize Google Search Console first." }, 409);
+  const propertyUrl = token.integration.external_account_ref;
+  if (!propertyUrl || !isRelatedSearchConsoleProperty(site.hostname, propertyUrl)) {
+    return c.json({ error: "gsc_property_not_selected", message: "Select a matching Search Console property first." }, 409);
+  }
+
+  const endpoint = new URL(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(propertyUrl)}/sitemaps`);
+  const response = await fetch(endpoint.toString(), {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token.accessToken}`, Accept: "application/json" },
+    redirect: "error"
+  });
+  const data = await response.json() as {
+    sitemap?: Array<{
+      path?: string; lastSubmitted?: string; isPending?: boolean; isSitemapsIndex?: boolean;
+      lastDownloaded?: string; warnings?: string; errors?: string;
+      contents?: Array<{ type?: string; submitted?: string; indexed?: string }>;
+    }>;
+  };
+  if (!response.ok) {
+    return c.json({ error: "gsc_sitemaps_query_failed", message: "Google Search Console could not list this property's submitted sitemaps." }, 502);
+  }
+  return c.json({
+    property: propertyUrl,
+    source: "Google Search Console Sitemaps API",
+    data_state: "reported_by_google",
+    sitemaps: (data.sitemap ?? []).slice(0, 200).map((item) => ({
+      path: item.path ?? "",
+      last_submitted: item.lastSubmitted ?? null,
+      last_downloaded: item.lastDownloaded ?? null,
+      is_pending: item.isPending ?? false,
+      is_sitemap_index: item.isSitemapsIndex ?? false,
+      warnings: item.warnings ?? "0",
+      errors: item.errors ?? "0",
+      contents: (item.contents ?? []).slice(0, 20).map((content) => ({
+        type: content.type ?? "unknown",
+        submitted: content.submitted ?? "0",
+        indexed: content.indexed ?? "0"
+      }))
+    }))
+  });
+});
+
 app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections", async (c) => {
   const db = getDatabase(c)!;
   const identity = c.get("identity");
