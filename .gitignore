@@ -1,0 +1,12 @@
+node_modules
+.pnpm-store
+.next
+.out
+dist
+.wrangler
+.dev.vars
+.env
+.env.*
+!.env.example
+.DS_Store
+coverage
