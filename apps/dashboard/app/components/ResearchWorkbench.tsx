@@ -1,0 +1,272 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Activity, Bot, CheckCircle2, FileText, Globe2, LoaderCircle, Plus, RefreshCw, Search, ShieldCheck, Sparkles } from "lucide-react";
+
+type Site = { id: string; hostname: string; label: string | null };
+type Keyword = { id: string; keyword_text: string; language: string; search_intent: string; source_type: string };
+type Competitor = { id: string; hostname: string; canonical_url: string; label: string | null };
+type Observation = { id: string; platform: string; prompt_text: string; result_status: string; answer_excerpt: string | null; evidence_url: string | null };
+type Recommendation = { id: string; title: string; category: string; priority: string; status: string; recommendation: string };
+type Agent = { key: string; name: string; description: string };
+type AgentRun = { id: string; agent_key: string; status: string; created_at: string };
+type Props = { workspaceId: string; sites: Site[]; role: "owner" | "admin" | "analyst" | "viewer" | undefined };
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim().replace(/\/$/, "");
+
+async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init, headers, credentials: "include", cache: "no-store"
+  });
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try { const body = await response.json() as { message?: string }; message = body.message || message; } catch {}
+    throw new Error(message);
+  }
+  return response.json() as Promise<T>;
+}
+
+export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
+  const [siteId, setSiteId] = useState("");
+  const [keywords, setKeywords] = useState<Keyword[]>([]);
+  const [competitors, setCompetitors] = useState<Competitor[]>([]);
+  const [observations, setObservations] = useState<Observation[]>([]);
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [language, setLanguage] = useState("en");
+  const [competitorUrl, setCompetitorUrl] = useState("");
+  const [competitorLabel, setCompetitorLabel] = useState("");
+  const [platform, setPlatform] = useState("chatgpt");
+  const [prompt, setPrompt] = useState("");
+  const [resultStatus, setResultStatus] = useState("not_tested");
+  const [answerExcerpt, setAnswerExcerpt] = useState("");
+  const [evidenceUrl, setEvidenceUrl] = useState("");
+  const [recommendationTitle, setRecommendationTitle] = useState("");
+  const [recommendationText, setRecommendationText] = useState("");
+  const [priority, setPriority] = useState("medium");
+  const [agentKey, setAgentKey] = useState("technical_seo");
+  const [agentResult, setAgentResult] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const canEdit = role === "owner" || role === "admin" || role === "analyst";
+  const canApprove = role === "owner" || role === "admin";
+  const prefix = siteId
+    ? `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sites/${encodeURIComponent(siteId)}`
+    : "";
+
+  const refresh = useCallback(async () => {
+    if (!prefix) return;
+    setLoading(true);
+    setError("");
+    try {
+      const [keywordData, competitorData, visibilityData, recommendationData, agentData, runData] = await Promise.all([
+        api<{ keywords: Keyword[] }>(`${prefix}/keywords`),
+        api<{ competitors: Competitor[] }>(`${prefix}/competitors`),
+        api<{ observations: Observation[] }>(`${prefix}/visibility-observations`),
+        api<{ recommendations: Recommendation[] }>(`${prefix}/recommendations`),
+        api<{ agents: Agent[] }>(`${prefix}/agents`),
+        api<{ runs: AgentRun[] }>(`${prefix}/agents/runs`)
+      ]);
+      setKeywords(keywordData.keywords);
+      setCompetitors(competitorData.competitors);
+      setObservations(visibilityData.observations);
+      setRecommendations(recommendationData.recommendations);
+      setAgents(agentData.agents);
+      setRuns(runData.runs);
+      if (agentData.agents.length && !agentData.agents.some((agent) => agent.key === agentKey)) setAgentKey(agentData.agents[0].key);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load the research workspace.");
+    } finally {
+      setLoading(false);
+    }
+  }, [prefix]);
+
+  useEffect(() => {
+    if (!siteId && sites.length) setSiteId(sites[0].id);
+  }, [siteId, sites]);
+
+  useEffect(() => {
+    if (siteId) void refresh();
+  }, [siteId, refresh]);
+
+  const perform = async (operation: () => Promise<void>, success: string) => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await operation();
+      await refresh();
+      setNotice(success);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The action could not be completed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addKeyword = () => perform(async () => {
+    await api(`${prefix}/keywords`, { method: "POST", body: JSON.stringify({ keyword, language }) });
+    setKeyword("");
+  }, "Keyword saved. Search volume remains unknown until a real provider supplies it.");
+
+  const addCompetitor = () => perform(async () => {
+    await api(`${prefix}/competitors`, { method: "POST", body: JSON.stringify({ url: competitorUrl, label: competitorLabel || undefined }) });
+    setCompetitorUrl("");
+    setCompetitorLabel("");
+  }, "Public competitor domain registered.");
+
+  const saveObservation = () => perform(async () => {
+    await api(`${prefix}/visibility-observations`, {
+      method: "POST",
+      body: JSON.stringify({
+        platform, prompt, result_status: resultStatus,
+        answer_excerpt: answerExcerpt || undefined,
+        evidence_url: evidenceUrl || undefined
+      })
+    });
+    setPrompt("");
+    setAnswerExcerpt("");
+    setEvidenceUrl("");
+  }, "Sampled GEO/AEO observation saved with evidence status.");
+
+  const createDraft = () => perform(async () => {
+    await api(`${prefix}/recommendations`, {
+      method: "POST",
+      body: JSON.stringify({ title: recommendationTitle, recommendation: recommendationText, priority, category: "manual" })
+    });
+    setRecommendationTitle("");
+    setRecommendationText("");
+  }, "Recommendation saved as draft. The live website was not changed.");
+
+  const submitDraft = (id: string) => perform(async () => {
+    await api(`${prefix}/recommendations/${encodeURIComponent(id)}/submit`, { method: "POST", body: JSON.stringify({}) });
+  }, "Recommendation submitted to the approval queue.");
+
+  const reviewDraft = (id: string, decision: "approved" | "rejected") => perform(async () => {
+    await api(`${prefix}/recommendations/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify({ decision }) });
+  }, `Recommendation ${decision}. No live website changes were made.`);
+
+  const runAgent = () => perform(async () => {
+    const response = await api<{ run: Record<string, unknown> }>(
+      `${prefix}/agents/${encodeURIComponent(agentKey)}/run`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+    setAgentResult(response.run);
+  }, "Evidence agent completed. It used saved WebScope evidence only and made no paid AI calls.");
+
+  return (
+    <section className="research-workbench" id="research">
+      <div className="workbench-heading">
+        <div><span className="eyebrow">RESEARCH · GEO/AEO · GOVERNANCE</span><h2>Research & approval workbench</h2><p>Keywords, public competitors, sampled answer-engine observations, recommendations and evidence agents for each website.</p></div>
+        <div className="workbench-site-select">
+          <label htmlFor="research-site">Website</label>
+          <select id="research-site" value={siteId} onChange={(event) => { setSiteId(event.target.value); setAgentResult(null); }}>
+            {sites.map((site) => <option key={site.id} value={site.id}>{site.label || site.hostname}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="workbench-toolbar">
+        <button className="outline-button" disabled={!siteId || loading} onClick={() => void refresh()}>
+          {loading ? <LoaderCircle className="spin" size={13}/> : <RefreshCw size={13}/>} Refresh research data
+        </button>
+        <span className="site-muted">No keyword volume or global GEO ranking is fabricated.</span>
+      </div>
+      {error && <p className="inline-error">{error}</p>}
+      {notice && <p className="inline-success"><CheckCircle2 size={13}/>{notice}</p>}
+      {!sites.length ? <div className="empty-site">Register a website to use the research workbench.</div> : (
+        <div className="workbench-grid">
+          <article className="workbench-card">
+            <div className="workbench-card-heading"><Search size={16}/><strong>Keyword Lab</strong></div>
+            <div className="workbench-form">
+              <input value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="Add a keyword or topic"/>
+              <select value={language} onChange={(event) => setLanguage(event.target.value)} aria-label="Keyword language">
+                <option value="en">English</option><option value="ne">Nepali</option><option value="hi">Hindi</option>
+              </select>
+              <button className="primary-small" disabled={!canEdit || busy || keyword.trim().length < 2} onClick={() => void addKeyword()}><Plus size={13}/> Add keyword</button>
+            </div>
+            <div className="research-list">{keywords.slice(0, 12).map((item) => (
+              <div className="research-list-row" key={item.id}><span>{item.keyword_text}<small>{item.language} · {item.search_intent} · {item.source_type}</small></span><span className="site-muted">Volume unavailable</span></div>
+            ))}{!keywords.length && <p className="site-muted">No keywords saved yet.</p>}</div>
+          </article>
+
+          <article className="workbench-card">
+            <div className="workbench-card-heading"><Globe2 size={16}/><strong>Public Competitor Registry</strong></div>
+            <div className="workbench-form">
+              <input value={competitorUrl} onChange={(event) => setCompetitorUrl(event.target.value)} placeholder="https://competitor.example"/>
+              <input value={competitorLabel} onChange={(event) => setCompetitorLabel(event.target.value)} placeholder="Label (optional)"/>
+              <button className="primary-small" disabled={!canEdit || busy || !competitorUrl.trim()} onClick={() => void addCompetitor()}><Plus size={13}/> Add competitor</button>
+            </div>
+            <div className="research-list">{competitors.slice(0, 12).map((item) => (
+              <div className="research-list-row" key={item.id}><span>{item.label || item.hostname}<small>{item.canonical_url} · public domain</small></span></div>
+            ))}{!competitors.length && <p className="site-muted">No competitors registered.</p>}</div>
+          </article>
+
+          <article className="workbench-card">
+            <div className="workbench-card-heading"><Sparkles size={16}/><strong>GEO / AEO Sample Observation</strong></div>
+            <div className="workbench-form vertical-form">
+              <select value={platform} onChange={(event) => setPlatform(event.target.value)}>
+                <option value="chatgpt">ChatGPT</option><option value="perplexity">Perplexity</option><option value="gemini">Gemini</option><option value="google_ai_overview">Google AI Overview</option><option value="other">Other</option>
+              </select>
+              <input value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Prompt used for the test"/>
+              <select value={resultStatus} onChange={(event) => setResultStatus(event.target.value)}>
+                <option value="observed">Brand/site observed</option><option value="not_observed">Not observed</option><option value="not_tested">Not tested</option>
+              </select>
+              <textarea value={answerExcerpt} onChange={(event) => setAnswerExcerpt(event.target.value)} placeholder="Answer excerpt / context (optional)" rows={2}/>
+              <input value={evidenceUrl} onChange={(event) => setEvidenceUrl(event.target.value)} placeholder="Evidence URL (optional, HTTPS)"/>
+              <button className="primary-small" disabled={!canEdit || busy || prompt.trim().length < 3} onClick={() => void saveObservation()}><Plus size={13}/> Save sampled observation</button>
+            </div>
+            <div className="research-list">{observations.slice(0, 5).map((item) => (
+              <div className="research-list-row" key={item.id}><span>{item.platform} · {item.result_status}<small>{item.prompt_text}</small></span><span className="site-muted">Manual sample</span></div>
+            ))}{!observations.length && <p className="site-muted">No observations recorded.</p>}</div>
+          </article>
+
+          <article className="workbench-card">
+            <div className="workbench-card-heading"><ShieldCheck size={16}/><strong>Approval Center</strong></div>
+            <div className="workbench-form vertical-form">
+              <input value={recommendationTitle} onChange={(event) => setRecommendationTitle(event.target.value)} placeholder="Recommendation title"/>
+              <textarea value={recommendationText} onChange={(event) => setRecommendationText(event.target.value)} placeholder="Explain the recommendation and supporting evidence" rows={3}/>
+              <select value={priority} onChange={(event) => setPriority(event.target.value)}>
+                <option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+              </select>
+              <button className="primary-small" disabled={!canEdit || busy || recommendationTitle.trim().length < 3 || recommendationText.trim().length < 10} onClick={() => void createDraft()}><Plus size={13}/> Create draft</button>
+            </div>
+            <div className="research-list">{recommendations.slice(0, 10).map((item) => (
+              <div className="recommendation-row" key={item.id}>
+                <div><strong>{item.title}</strong><small>{item.priority} · {item.status}</small></div>
+                {item.status === "draft" && canEdit && <button className="text-link" disabled={busy} onClick={() => void submitDraft(item.id)}>Submit</button>}
+                {item.status === "pending_approval" && canApprove && <div className="recommendation-actions"><button className="text-link" disabled={busy} onClick={() => void reviewDraft(item.id, "approved")}>Approve</button><button className="text-link" disabled={busy} onClick={() => void reviewDraft(item.id, "rejected")}>Reject</button></div>}
+              </div>
+            ))}{!recommendations.length && <p className="site-muted">No recommendations created.</p>}</div>
+            <p className="audit-privacy-note"><ShieldCheck size={12}/> Approval records a decision only; it does not write to the website.</p>
+          </article>
+
+          <article className="workbench-card agent-workbench-card">
+            <div className="workbench-card-heading"><Bot size={16}/><strong>10 Evidence Agents</strong></div>
+            <div className="agent-run-controls">
+              <select value={agentKey} onChange={(event) => setAgentKey(event.target.value)}>
+                {agents.map((agent) => <option key={agent.key} value={agent.key}>{agent.name}</option>)}
+              </select>
+              <button className="primary-small" disabled={!canEdit || busy || !agents.length} onClick={() => void runAgent()}>
+                {busy ? <LoaderCircle className="spin" size={13}/> : <Activity size={13}/>} Run agent
+              </button>
+            </div>
+            <p className="site-muted">{agents.find((agent) => agent.key === agentKey)?.description}</p>
+            {agentResult && <pre className="agent-result">{JSON.stringify(agentResult, null, 2)}</pre>}
+            <div className="research-list">{runs.slice(0, 10).map((run) => (
+              <div className="research-list-row" key={run.id}><span>{run.agent_key}<small>{run.created_at}</small></span><span className="site-muted">{run.status}</span></div>
+            ))}</div>
+            <p className="audit-privacy-note">Deterministic evidence aggregation · No paid AI calls · Missing sources are reported as needs-data.</p>
+          </article>
+        </div>
+      )}
+    </section>
+  );
+}
