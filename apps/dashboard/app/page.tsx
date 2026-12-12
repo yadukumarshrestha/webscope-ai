@@ -1,19 +1,207 @@
-import { Activity, ArrowUpRight, Bot, Globe2, Gauge, Search, ShieldCheck, Sparkles } from "lucide-react";
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Activity, ArrowUpRight, Bot, CheckCircle2, CircleAlert, ExternalLink,
+  Globe2, Gauge, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search,
+  ShieldCheck, Sparkles, X
+} from "lucide-react";
+
+type User = { id: string; email: string; displayName: string };
+type Workspace = { id: string; name: string; role: "owner" | "admin" | "analyst" | "viewer" };
+type Site = {
+  id: string;
+  hostname: string;
+  canonical_url: string;
+  label: string | null;
+  verification_status: "unverified" | "verified";
+  created_at?: string;
+};
+type AuthState = "loading" | "signed_out" | "ready" | "config_required" | "error";
+type ApiErrorBody = { error?: string; message?: string };
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim().replace(/\/$/, "");
+const apiUrl = (path: string) => `${API_BASE}${path}`;
+
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body) headers.set("Content-Type", "application/json");
+
+  const response = await fetch(apiUrl(path), {
+    ...init,
+    headers,
+    credentials: "include",
+    cache: "no-store",
+    redirect: "follow"
+  });
+
+  if (!response.ok) {
+    let detail: ApiErrorBody = {};
+    try { detail = await response.json() as ApiErrorBody; } catch { /* non-JSON gateway response */ }
+    const error = new Error(detail.message || `Request failed with status ${response.status}`);
+    Object.assign(error, { status: response.status, code: detail.error });
+    throw error;
+  }
+
+  return response.json() as Promise<T>;
+}
 
 const modules = [
-  { name: "Technical SEO", detail: "Crawl health, metadata, links and performance signals", icon: Gauge, state: "Core module" },
-  { name: "Search Console", detail: "Clicks, impressions, CTR and query trends", icon: Search, state: "Connect account" },
-  { name: "GEO & AEO", detail: "Observe how answer engines mention your brand", icon: Sparkles, state: "Planned" },
-  { name: "Agent workspace", detail: "Run focused research tasks with evidence trails", icon: Bot, state: "Planned" }
+  { name: "Technical SEO", detail: "Metadata, links, indexing signals and crawl health", icon: Gauge, status: "Core engine" },
+  { name: "Search Console", detail: "Clicks, impressions, CTR and query trends", icon: Search, status: "Next phase" },
+  { name: "GEO & AEO", detail: "Evidence-based answer engine visibility", icon: Sparkles, status: "Planned" },
+  { name: "AI agents", detail: "Specialized research tasks with evidence trails", icon: Bot, status: "Planned" }
 ];
 
 export default function Home() {
+  const [authState, setAuthState] = useState<AuthState>("loading");
+  const [user, setUser] = useState<User | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
+  const [sites, setSites] = useState<Site[]>([]);
+  const [loadingSites, setLoadingSites] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [siteUrl, setSiteUrl] = useState("");
+  const [siteLabel, setSiteLabel] = useState("");
+  const [showWorkspaceForm, setShowWorkspaceForm] = useState(false);
+  const [showSiteForm, setShowSiteForm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const selectedWorkspace = useMemo(
+    () => workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? null,
+    [workspaces, selectedWorkspaceId]
+  );
+
+  const loadSites = useCallback(async (workspaceId: string) => {
+    setLoadingSites(true);
+    try {
+      const result = await apiRequest<{ sites: Site[] }>(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sites`);
+      setSites(result.sites);
+    } catch (error) {
+      setSites([]);
+      setErrorMessage(error instanceof Error ? error.message : "Could not load websites.");
+    } finally {
+      setLoadingSites(false);
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    setAuthState("loading");
+    setErrorMessage("");
+    setMessage("");
+    try {
+      const identity = await apiRequest<{ user: User }>("/api/v1/me");
+      const result = await apiRequest<{ workspaces: Workspace[] }>("/api/v1/workspaces");
+      setUser(identity.user);
+      setWorkspaces(result.workspaces);
+      setSelectedWorkspaceId((current) =>
+        current && result.workspaces.some((workspace) => workspace.id === current)
+          ? current
+          : result.workspaces[0]?.id ?? ""
+      );
+      setAuthState("ready");
+    } catch (error) {
+      const status = typeof error === "object" && error !== null && "status" in error
+        ? Number((error as { status: unknown }).status)
+        : 0;
+      setUser(null);
+      setWorkspaces([]);
+      setSites([]);
+      if (status === 401) {
+        setAuthState("signed_out");
+        setErrorMessage("Sign in through the protected API to continue.");
+      } else if (status === 503) {
+        setAuthState("config_required");
+        setErrorMessage("Cloudflare Access or the D1 database is not configured yet.");
+      } else {
+        setAuthState("error");
+        setErrorMessage(error instanceof Error ? error.message : "The API could not be reached.");
+      }
+    }
+  }, []);
+
+  useEffect(() => { void refreshSession(); }, [refreshSession]);
+
+  useEffect(() => {
+    if (authState === "ready" && selectedWorkspaceId) void loadSites(selectedWorkspaceId);
+    else setSites([]);
+  }, [authState, selectedWorkspaceId, loadSites]);
+
+  const beginAccessLogin = () => {
+    // A top-level navigation is required so Cloudflare Access can complete its login redirect.
+    window.open(apiUrl("/api/v1/me"), "_blank", "noopener,noreferrer");
+    setMessage("Complete Cloudflare Access sign-in in the new tab, then return here and select Refresh.");
+  };
+
+  const createWorkspace = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!workspaceName.trim()) return;
+    setBusy(true);
+    setErrorMessage("");
+    setMessage("");
+    try {
+      const result = await apiRequest<{ workspace: Workspace }>("/api/v1/workspaces", {
+        method: "POST",
+        body: JSON.stringify({ name: workspaceName.trim() })
+      });
+      setWorkspaces((current) => [result.workspace, ...current]);
+      setSelectedWorkspaceId(result.workspace.id);
+      setWorkspaceName("");
+      setShowWorkspaceForm(false);
+      setMessage("Workspace created.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Workspace creation failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const registerSite = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedWorkspaceId || !siteUrl.trim()) return;
+    setBusy(true);
+    setErrorMessage("");
+    setMessage("");
+    try {
+      const result = await apiRequest<{ site: Site }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites`,
+        {
+          method: "POST",
+          body: JSON.stringify({ url: siteUrl.trim(), label: siteLabel.trim() || undefined })
+        }
+      );
+      setSites((current) => [result.site, ...current]);
+      setSiteUrl("");
+      setSiteLabel("");
+      setShowSiteForm(false);
+      setMessage("Website added to this workspace. No request has been made to the website itself.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Website registration failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <main className="shell">
       <aside className="sidebar">
         <a className="brand" href="#"><span className="brand-mark">W</span><span>webscope<span className="brand-ai">.ai</span></span></a>
         <div className="workspace-label">WORKSPACE</div>
-        <button className="workspace"><Globe2 size={17} /> My workspace <span>⌄</span></button>
+        {authState === "ready" && workspaces.length > 0 ? (
+          <select
+            aria-label="Select workspace"
+            className="workspace-select"
+            value={selectedWorkspaceId}
+            onChange={(event) => setSelectedWorkspaceId(event.target.value)}
+          >
+            {workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+          </select>
+        ) : (
+          <div className="workspace"><Globe2 size={17} /> {authState === "ready" ? "No workspace yet" : "Account not connected"}</div>
+        )}
         <nav>
           <a className="nav-item active" href="#"><Activity size={17} /> Overview</a>
           <a className="nav-item" href="#sites"><Globe2 size={17} /> Websites</a>
@@ -22,17 +210,102 @@ export default function Home() {
         </nav>
         <div className="sidebar-bottom"><ShieldCheck size={16} /> Read-only by design</div>
       </aside>
+
       <section className="main">
-        <header className="topbar"><div><span className="eyebrow">WEBSITE INTELLIGENCE PLATFORM</span><h1>Good morning.</h1><p>Your web presence, understood.</p></div><div className="top-actions"><span className="status-dot" /> Free-tier mode <button className="avatar">K</button></div></header>
+        <header className="topbar">
+          <div><span className="eyebrow">WEBSITE INTELLIGENCE PLATFORM</span><h1>Good morning.</h1><p>Your web presence, understood.</p></div>
+          <div className="top-actions">
+            <span className={authState === "ready" ? "status-dot" : "status-dot status-dot-muted"} />
+            {authState === "ready" ? user?.email : "Access not connected"}
+            <button className="avatar" title={user?.displayName ?? "WebScope account"}>{user?.displayName?.slice(0, 1).toUpperCase() ?? "W"}</button>
+          </div>
+        </header>
+
+        {authState !== "ready" && (
+          <section className={authState === "config_required" ? "connection-panel warning-panel" : "connection-panel"}>
+            <div className="connection-icon"><LockKeyhole size={19}/></div>
+            <div className="connection-copy">
+              <strong>{authState === "loading" ? "Checking your secure session" : authState === "config_required" ? "Cloud connection needs setup" : authState === "signed_out" ? "Connect your account" : "API connection unavailable"}</strong>
+              <p>{authState === "loading" ? "Checking the protected API and workspace database." : authState === "config_required" ? "Set the Cloudflare Access team domain, application AUD and D1 binding before sign-in can work." : authState === "signed_out" ? "WebScope uses Cloudflare Access for authentication. No password is stored by this dashboard." : errorMessage || "Check the API address and try again."}</p>
+              {authState === "signed_out" && <button className="primary-small" onClick={beginAccessLogin}><LockKeyhole size={14}/> Sign in with Cloudflare Access <ExternalLink size={13}/></button>}
+              {authState === "config_required" && <a className="text-link" href="https://github.com/yadukumarshrestha/webscope-ai/blob/main/docs/AUTHENTICATION-AND-WORKSPACES.md" target="_blank" rel="noreferrer">Open setup instructions <ArrowUpRight size={13}/></a>}
+            </div>
+            <button className="icon-button" onClick={() => void refreshSession()} aria-label="Refresh connection"><RefreshCw size={16}/></button>
+          </section>
+        )}
+
+        {(message || errorMessage) && (
+          <div className={errorMessage ? "notice notice-error" : "notice"}>
+            {errorMessage ? <CircleAlert size={15}/> : <CheckCircle2 size={15}/>}
+            <span>{errorMessage || message}</span>
+            <button onClick={() => { setMessage(""); setErrorMessage(""); }} aria-label="Dismiss notification"><X size={14}/></button>
+          </div>
+        )}
+
         <section className="hero">
-          <div className="hero-copy"><span className="pill"><Sparkles size={13}/> UNIVERSAL SEO INTELLIGENCE</span><h2>See your website<br/><em>from every angle.</em></h2><p>One workspace for technical SEO, search performance, answer engines and actionable growth insights — whatever your website is built with.</p><a className="primary-button" href="#sites">Add your first website <ArrowUpRight size={16}/></a></div>
+          <div className="hero-copy"><span className="pill"><Sparkles size={13}/> UNIVERSAL SEO INTELLIGENCE</span><h2>See your website<br/><em>from every angle.</em></h2><p>One workspace for technical SEO, search performance, answer engines and actionable growth insights — whatever your website is built with.</p><a className="primary-button" href="#sites">Explore your websites <ArrowUpRight size={16}/></a></div>
           <div className="hero-art" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="planet"><Globe2 size={54}/></div><span className="orbit-tag tag-a">SEO</span><span className="orbit-tag tag-b">GEO</span><span className="orbit-tag tag-c">AEO</span><span className="orbit-tag tag-d">DATA</span></div>
         </section>
-        <section className="section-head" id="sites"><div><span className="eyebrow">YOUR WORKSPACE</span><h2>Websites</h2><p>Manage multiple domains from one place.</p></div><button className="outline-button" disabled title="Website registration is coming in the next milestone">＋ Add website</button></section>
-        <div className="empty-site"><div className="empty-icon"><Globe2 size={23}/></div><div><strong>No websites yet</strong><p>Add a public website to start a read-only technical audit.</p></div><span className="coming">Setup coming next</span></div>
+
+        <section className="section-head" id="sites">
+          <div><span className="eyebrow">YOUR WORKSPACE</span><h2>Websites</h2><p>{selectedWorkspace ? `Sites in ${selectedWorkspace.name}` : "Connect your account and create a workspace to manage websites."}</p></div>
+          <div className="section-actions">
+            {authState === "ready" && <button className="outline-button" onClick={() => setShowWorkspaceForm((value) => !value)}><Plus size={14}/> New workspace</button>}
+            {authState === "ready" && selectedWorkspace && <button className="outline-button outline-primary" onClick={() => setShowSiteForm((value) => !value)}><Plus size={14}/> Add website</button>}
+          </div>
+        </section>
+
+        {showWorkspaceForm && (
+          <form className="inline-form" onSubmit={createWorkspace}>
+            <label htmlFor="workspace-name">Workspace name</label>
+            <input id="workspace-name" value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} minLength={2} maxLength={80} placeholder="e.g. My SEO projects" required/>
+            <button className="primary-small" disabled={busy}>{busy ? <LoaderCircle className="spin" size={14}/> : <Plus size={14}/>} Create workspace</button>
+            <button type="button" className="icon-button" onClick={() => setShowWorkspaceForm(false)} aria-label="Cancel"><X size={15}/></button>
+          </form>
+        )}
+
+        {showSiteForm && (
+          <form className="inline-form site-form" onSubmit={registerSite}>
+            <div className="form-field"><label htmlFor="site-url">Public website URL</label><input id="site-url" type="url" value={siteUrl} onChange={(event) => setSiteUrl(event.target.value)} maxLength={2048} placeholder="https://example.com" required/></div>
+            <div className="form-field"><label htmlFor="site-label">Label <span>(optional)</span></label><input id="site-label" value={siteLabel} onChange={(event) => setSiteLabel(event.target.value)} maxLength={80} placeholder="Main website"/></div>
+            <button className="primary-small" disabled={busy}>{busy ? <LoaderCircle className="spin" size={14}/> : <Plus size={14}/>} Add website</button>
+            <button type="button" className="icon-button" onClick={() => setShowSiteForm(false)} aria-label="Cancel"><X size={15}/></button>
+            <p className="form-footnote">Registration stores the hostname only. It does not crawl, change or write to the website.</p>
+          </form>
+        )}
+
+        {authState === "ready" && workspaces.length === 0 && (
+          <div className="empty-site empty-workspace">
+            <div className="empty-icon"><Globe2 size={23}/></div>
+            <div><strong>Create your first workspace</strong><p>Keep each website portfolio and its reports separate.</p></div>
+            <button className="primary-small" onClick={() => setShowWorkspaceForm(true)}><Plus size={14}/> Create workspace</button>
+          </div>
+        )}
+
+        {authState === "ready" && workspaces.length > 0 && (
+          <div className="site-list">
+            {loadingSites ? <div className="empty-site"><LoaderCircle className="spin" size={18}/> Loading websites…</div> :
+              sites.length === 0 ? (
+                <div className="empty-site">
+                  <div className="empty-icon"><Globe2 size={23}/></div>
+                  <div><strong>No websites in this workspace</strong><p>Add a public website to prepare for a read-only technical audit.</p></div>
+                  <button className="text-link" onClick={() => setShowSiteForm(true)}>Add your first site <ArrowUpRight size={13}/></button>
+                </div>
+              ) : sites.map((site) => (
+                <article className="site-row" key={site.id}>
+                  <div className="site-avatar"><Globe2 size={19}/></div>
+                  <div className="site-details"><strong>{site.label || site.hostname}</strong><a href={site.canonical_url} target="_blank" rel="noreferrer">{site.canonical_url} <ExternalLink size={11}/></a></div>
+                  <span className="site-badge"><span/> {site.verification_status}</span>
+                </article>
+              ))
+            }
+          </div>
+        )}
+
         <section className="section-head modules-head" id="modules"><div><span className="eyebrow">INTELLIGENCE SUITE</span><h2>Explore the modules</h2><p>Focused tools that work together, not ten always-on servers.</p></div><span className="module-count">04 MODULES</span></section>
-        <div className="module-grid">{modules.map(({name,detail,icon:Icon,state}) => <article className="module-card" key={name}><div className="module-icon"><Icon size={19}/></div><span className="module-state">{state}</span><h3>{name}</h3><p>{detail}</p><ArrowUpRight className="card-arrow" size={17}/></article>)}</div>
-        <footer><span>WEBSCOPE AI <span className="muted">· v0.1 foundation</span></span><span><ShieldCheck size={14}/> Public-web data only · No website writes</span></footer>
+        <div className="module-grid">{modules.map(({name,detail,icon:Icon,status}) => <article className="module-card" key={name}><div className="module-icon"><Icon size={19}/></div><span className="module-state">{status}</span><h3>{name}</h3><p>{detail}</p><ArrowUpRight className="card-arrow" size={17}/></article>)}</div>
+
+        <footer><span>WEBSCOPE AI <span className="muted">· v0.2 workspace foundation</span></span><span><ShieldCheck size={14}/> Public-web data only · No website writes</span></footer>
       </section>
     </main>
   );
