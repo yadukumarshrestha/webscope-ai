@@ -879,59 +879,6 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/property", async (c)
   return c.json({ selected_property: selected.siteUrl, permission_level: selected.permissionLevel });
 });
 
-// Search Analytics uses POST for a read-only query. Limit dimensions and rows to control quota use.
-app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/performance", async (c) => {
-  const db = getDatabase(c)!;
-  const identity = c.get("identity");
-  const workspaceId = c.req.param("workspaceId");
-  const siteId = c.req.param("siteId");
-  const membership = await findMembership(db, workspaceId, identity.id);
-  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
-
-  const startDate = c.req.query("startDate") ?? "";
-  const endDate = c.req.query("endDate") ?? "";
-  const dimension = c.req.query("dimension") ?? "query";
-  const validDate = (value: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-    const parsed = new Date(`${value}T00:00:00Z`);
-    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-  };
-  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate ||
-      new Date(`${endDate}T00:00:00Z`).getTime() > Date.now() ||
-      !["query", "page", "country", "device", "date"].includes(dimension)) {
-    return c.json({ error: "invalid_query", message: "Provide a valid date range and one supported dimension (query, page, country, device or date)." }, 400);
-  }
-
-  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
-    .bind(siteId, workspaceId).first<{ id: string }>();
-  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
-  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
-  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize the Google Search Console account." }, 409);
-  if (!token.integration.external_account_ref) {
-    return c.json({ error: "gsc_property_not_selected", message: "Select a Search Console property before requesting performance data." }, 409);
-  }
-
-  const endpoint = new URL(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(token.integration.external_account_ref)}/searchAnalytics/query`);
-  const response = await fetch(endpoint.toString(), {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token.accessToken}`, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ startDate, endDate, dimensions: [dimension], rowLimit: 25000 }),
-    redirect: "error"
-  });
-  const data = await response.json() as { rows?: Array<{ keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number }> };
-  if (!response.ok) return c.json({ error: "gsc_query_failed", message: "Google Search Console could not complete this analytics query." }, 502);
-  return c.json({
-    source: "Google Search Console API",
-    data_state: "reported_by_google",
-    property: token.integration.external_account_ref,
-    start_date: startDate,
-    end_date: endDate,
-    dimension,
-    rows: data.rows ?? []
-  });
-});
-
-
 type GscSyncRow = {
   keys?: string[];
   clicks?: number;
