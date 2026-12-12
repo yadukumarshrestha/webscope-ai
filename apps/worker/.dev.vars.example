@@ -6,3 +6,6 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8787/api/v1/oauth/google/callback
 TOKEN_ENCRYPTION_KEY=
+CLOUDFLARE_ACCOUNT_ID=
+# Keep this blank in source control. For local use, set with Wrangler secret or copy a local-only value to .dev.vars.
+BROWSER_RUN_API_TOKEN=
