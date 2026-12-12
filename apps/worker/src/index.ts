@@ -638,7 +638,7 @@ app.get("/api/v1/workspaces/:workspaceId/export.json", async (c) => {
   const collect = async (statement: D1PreparedStatement): Promise<unknown[]> => {
     const result = await statement.all();
     const rows = result.results ?? [];
-    if (rows.length >= 2000) truncated = true;
+    if (rows.length >= 500) truncated = true;
     return rows;
   };
   const [
@@ -650,77 +650,77 @@ app.get("/api/v1/workspaces/:workspaceId/export.json", async (c) => {
     collect(db.prepare(
       `SELECT u.id AS user_id, u.email, u.display_name, m.role, m.created_at AS joined_at
        FROM workspace_members m INNER JOIN users u ON u.id = m.user_id
-       WHERE m.workspace_id = ? ORDER BY m.created_at LIMIT 2000`
+       WHERE m.workspace_id = ? ORDER BY m.created_at LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, hostname, canonical_url, label, verification_status, verification_method, verified_at, created_at FROM sites WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, hostname, canonical_url, label, verification_status, verification_method, verified_at, created_at FROM sites WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, provider, status, external_account_ref, last_synced_at, scopes, created_at FROM integrations WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, provider, status, external_account_ref, last_synced_at, scopes, created_at FROM integrations WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, email_normalized, role, created_by, expires_at, accepted_at, accepted_by, revoked_at, created_at FROM workspace_invitations WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, email_normalized, role, created_by, expires_at, accepted_at, accepted_by, revoked_at, created_at FROM workspace_invitations WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, actor_user_id, action, resource_type, resource_id, metadata_json, created_at FROM security_audit_events WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, actor_user_id, action, resource_type, resource_id, metadata_json, created_at FROM security_audit_events WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, status, provider, error_code, pages_crawled, issue_count, total_urls, finished_urls, robots_json, provider_seconds_used, page_limit, started_by, started_at, completed_at, created_at, summary_json FROM audit_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, status, provider, error_code, pages_crawled, issue_count, total_urls, finished_urls, robots_json, provider_seconds_used, page_limit, started_by, started_at, completed_at, created_at, summary_json FROM audit_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
       `SELECT p.* FROM audit_pages p INNER JOIN audit_runs r ON r.id = p.audit_run_id
-       WHERE r.workspace_id = ? ORDER BY p.fetched_at LIMIT 2000`
+       WHERE r.workspace_id = ? ORDER BY p.fetched_at LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
       `SELECT i.* FROM audit_issues i INNER JOIN audit_runs r ON r.id = i.audit_run_id
-       WHERE r.workspace_id = ? ORDER BY i.created_at LIMIT 2000`
+       WHERE r.workspace_id = ? ORDER BY i.created_at LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
       `SELECT l.* FROM audit_links l INNER JOIN audit_runs r ON r.id = l.audit_run_id
-       WHERE r.workspace_id = ? ORDER BY l.created_at LIMIT 2000`
+       WHERE r.workspace_id = ? ORDER BY l.created_at LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, requested_by, property_url, dimension, start_date, end_date, status, row_count, error_code, created_at, completed_at FROM gsc_sync_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, requested_by, property_url, dimension, start_date, end_date, status, row_count, error_code, created_at, completed_at FROM gsc_sync_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
       `SELECT p.* FROM gsc_performance_rows p INNER JOIN gsc_sync_runs r ON r.id = p.sync_run_id
-       WHERE r.workspace_id = ? ORDER BY p.created_at LIMIT 2000`
+       WHERE r.workspace_id = ? ORDER BY p.created_at LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, requested_by, property_url, inspection_url, verdict, coverage_state, indexing_state, page_fetch_state, robots_txt_state, last_crawl_time, result_json, error_code, created_at FROM url_inspection_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, requested_by, property_url, inspection_url, verdict, coverage_state, indexing_state, page_fetch_state, robots_txt_state, last_crawl_time, result_json, error_code, created_at FROM url_inspection_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, name, language, created_by, created_at FROM keyword_projects WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, name, language, created_by, created_at FROM keyword_projects WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
       `SELECT ko.* FROM keyword_observations ko INNER JOIN keyword_projects kp ON kp.id = ko.project_id
-       WHERE kp.workspace_id = ? ORDER BY ko.collected_at LIMIT 2000`
+       WHERE kp.workspace_id = ? ORDER BY ko.collected_at LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, keyword_observation_id, sync_run_id, clicks, impressions, ctr, average_position, collected_at FROM keyword_gsc_metrics WHERE workspace_id = ? ORDER BY collected_at LIMIT 2000"
+      "SELECT id, site_id, keyword_observation_id, sync_run_id, clicks, impressions, ctr, average_position, collected_at FROM keyword_gsc_metrics WHERE workspace_id = ? ORDER BY collected_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, hostname, canonical_url, label, added_by, created_at FROM competitors WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, hostname, canonical_url, label, added_by, created_at FROM competitors WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, name, language, locale, created_by, created_at FROM visibility_prompt_sets WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, name, language, locale, created_by, created_at FROM visibility_prompt_sets WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
       `SELECT i.* FROM visibility_prompt_items i
        INNER JOIN visibility_prompt_sets p ON p.id = i.prompt_set_id
-       WHERE p.workspace_id = ? ORDER BY i.prompt_set_id, i.sort_order LIMIT 2000`
+       WHERE p.workspace_id = ? ORDER BY i.prompt_set_id, i.sort_order LIMIT 500`
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, platform, prompt_text, result_status, answer_excerpt, cited_domains_json, evidence_url, observation_method, sampled_at, checked_by, prompt_set_id, prompt_item_id FROM visibility_observations WHERE workspace_id = ? ORDER BY sampled_at LIMIT 2000"
+      "SELECT id, site_id, platform, prompt_text, result_status, answer_excerpt, cited_domains_json, evidence_url, observation_method, sampled_at, checked_by, prompt_set_id, prompt_item_id FROM visibility_observations WHERE workspace_id = ? ORDER BY sampled_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, source_type, source_id, category, priority, status, title, evidence_json, recommendation, proposed_patch_json, created_by, reviewed_by, reviewed_at, created_at, updated_at FROM recommendations WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, source_type, source_id, category, priority, status, title, evidence_json, recommendation, proposed_patch_json, created_by, reviewed_by, reviewed_at, created_at, updated_at FROM recommendations WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, recommendation_id, actor_user_id, decision, comment, created_at FROM approval_events WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, recommendation_id, actor_user_id, decision, comment, created_at FROM approval_events WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId)),
     collect(db.prepare(
-      "SELECT id, site_id, agent_key, status, input_json, output_json, evidence_json, error_code, created_by, started_at, completed_at, created_at FROM agent_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 2000"
+      "SELECT id, site_id, agent_key, status, input_json, output_json, evidence_json, error_code, created_by, started_at, completed_at, created_at FROM agent_runs WHERE workspace_id = ? ORDER BY created_at LIMIT 500"
     ).bind(workspaceId))
   ]);
 
@@ -740,7 +740,7 @@ app.get("/api/v1/workspaces/:workspaceId/export.json", async (c) => {
       raw_html: "not stored by the crawl service and therefore not present in this export"
     },
     truncated,
-    row_limit_per_table: 2000,
+    row_limit_per_table: 500,
     tables: {
       members, sites, integrations, invitations, audit_events: auditEvents,
       audit_runs: auditRuns, audit_pages: auditPages, audit_issues: auditIssues,
