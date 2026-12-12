@@ -22,7 +22,7 @@
 - [x] AES-GCM encrypted token storage and access-token refresh.
 - [x] Search Console property discovery and explicit property selection.
 - [x] On-demand Search Analytics query endpoint (query/page/country/device/date).
-- [x] Manual GSC report snapshot persistence, run history, 5-minute cooldown, 12-run daily cap and 1,000-row ceiling.
+- [x] Manual GSC report snapshot persistence, run history, 5-minute cooldown, four-run daily cap, 1,000-row ceiling and 90-day retention.
 - [ ] Production OAuth consent configuration and end-to-end verification.
 - [x] Dashboard static export configured for Cloudflare Pages; CI verifies the export output.
 - [ ] Cloudflare Pages and Worker production deployment; configuration guide added.
