@@ -52,6 +52,7 @@ Implemented in the repository:
 - Cloudflare Access JWT verification for protected API routes.
 - Verified user identity synchronization and workspace membership enforcement.
 - Workspace create/list/detail APIs; workspace-scoped website registration and listing.
+- DNS TXT site ownership challenge generation and rate-limited verification through a fixed DoH resolver.
 - Responsive dashboard flow for Access sign-in, workspace setup and site registration.
 - Google Search Console read-only OAuth flow using state + PKCE.
 - AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
