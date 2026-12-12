@@ -16,7 +16,10 @@ type Site = {
   label: string | null;
   verification_status: "unverified" | "verified";
   created_at?: string;
+  gsc_status: string | null;
+  gsc_property: string | null;
 };
+type GscProperty = { site_url: string; permission_level: string };
 type AuthState = "loading" | "signed_out" | "ready" | "config_required" | "error";
 type ApiErrorBody = { error?: string; message?: string };
 
@@ -61,6 +64,10 @@ export default function Home() {
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
   const [sites, setSites] = useState<Site[]>([]);
   const [loadingSites, setLoadingSites] = useState(false);
+  const [busySiteId, setBusySiteId] = useState("");
+  const [gscProperties, setGscProperties] = useState<Record<string, GscProperty[]>>({});
+  const [gscSelections, setGscSelections] = useState<Record<string, string>>({});
+  const [loadingPropertiesFor, setLoadingPropertiesFor] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
   const [siteLabel, setSiteLabel] = useState("");
@@ -97,10 +104,13 @@ export default function Home() {
       const result = await apiRequest<{ workspaces: Workspace[] }>("/api/v1/workspaces");
       setUser(identity.user);
       setWorkspaces(result.workspaces);
+      const callbackWorkspace = new URLSearchParams(window.location.search).get("workspace");
       setSelectedWorkspaceId((current) =>
-        current && result.workspaces.some((workspace) => workspace.id === current)
-          ? current
-          : result.workspaces[0]?.id ?? ""
+        callbackWorkspace && result.workspaces.some((workspace) => workspace.id === callbackWorkspace)
+          ? callbackWorkspace
+          : current && result.workspaces.some((workspace) => workspace.id === current)
+            ? current
+            : result.workspaces[0]?.id ?? ""
       );
       setAuthState("ready");
     } catch (error) {
@@ -124,6 +134,30 @@ export default function Home() {
   }, []);
 
   useEffect(() => { void refreshSession(); }, [refreshSession]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("gsc");
+    if (!result) return;
+    const messages: Record<string, string> = {
+      connected: "Google Search Console connected. Load the available properties for this website.",
+      denied: "Google Search Console permission was declined.",
+      expired: "The Google connection request expired. Start the connection again.",
+      forbidden: "Your workspace access changed before Google finished connecting.",
+      site_missing: "The website was removed before Google finished connecting.",
+      not_configured: "Google OAuth is not fully configured on the API.",
+      token_exchange_failed: "Google could not complete the authorization exchange. Try connecting again.",
+      callback_failed: "Google connection could not be completed. Try again."
+    };
+    const text = messages[result] ?? "Google Search Console connection returned an unexpected status.";
+    if (result === "connected") setMessage(text);
+    else setErrorMessage(text);
+    params.delete("gsc");
+    params.delete("site");
+    params.delete("workspace");
+    const suffix = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${suffix ? `?${suffix}` : ""}`);
+  }, []);
 
   useEffect(() => {
     if (authState === "ready" && selectedWorkspaceId) void loadSites(selectedWorkspaceId);
@@ -182,6 +216,62 @@ export default function Home() {
       setErrorMessage(error instanceof Error ? error.message : "Website registration failed.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const connectSearchConsole = async (siteId: string) => {
+    if (!selectedWorkspaceId) return;
+    setBusySiteId(siteId);
+    setErrorMessage("");
+    setMessage("");
+    try {
+      const result = await apiRequest<{ authorization_url: string }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/connect`,
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      window.location.assign(result.authorization_url);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not start Google authorization.");
+      setBusySiteId("");
+    }
+  };
+
+  const loadGscProperties = async (siteId: string) => {
+    if (!selectedWorkspaceId) return;
+    setLoadingPropertiesFor(siteId);
+    setErrorMessage("");
+    try {
+      const result = await apiRequest<{ properties: GscProperty[]; selected_property: string | null }>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/properties`
+      );
+      setGscProperties((current) => ({ ...current, [siteId]: result.properties }));
+      setGscSelections((current) => ({
+        ...current,
+        [siteId]: result.selected_property ?? result.properties[0]?.site_url ?? ""
+      }));
+      if (result.properties.length === 0) setMessage("This Google account has no Search Console properties available to this user.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not load Search Console properties.");
+    } finally {
+      setLoadingPropertiesFor("");
+    }
+  };
+
+  const saveGscProperty = async (siteId: string) => {
+    if (!selectedWorkspaceId || !gscSelections[siteId]) return;
+    setBusySiteId(siteId);
+    setErrorMessage("");
+    try {
+      await apiRequest(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/property`,
+        { method: "POST", body: JSON.stringify({ site_url: gscSelections[siteId] }) }
+      );
+      await loadSites(selectedWorkspaceId);
+      setMessage("Search Console property selected. Performance data can now be queried.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not select this Search Console property.");
+    } finally {
+      setBusySiteId("");
     }
   };
 
@@ -292,10 +382,48 @@ export default function Home() {
                   <button className="text-link" onClick={() => setShowSiteForm(true)}>Add your first site <ArrowUpRight size={13}/></button>
                 </div>
               ) : sites.map((site) => (
-                <article className="site-row" key={site.id}>
-                  <div className="site-avatar"><Globe2 size={19}/></div>
-                  <div className="site-details"><strong>{site.label || site.hostname}</strong><a href={site.canonical_url} target="_blank" rel="noreferrer">{site.canonical_url} <ExternalLink size={11}/></a></div>
-                  <span className="site-badge"><span/> {site.verification_status}</span>
+                <article className="site-card" key={site.id}>
+                  <div className="site-row">
+                    <div className="site-avatar"><Globe2 size={19}/></div>
+                    <div className="site-details"><strong>{site.label || site.hostname}</strong><a href={site.canonical_url} target="_blank" rel="noreferrer">{site.canonical_url} <ExternalLink size={11}/></a></div>
+                    <span className="site-badge"><span/> {site.verification_status}</span>
+                  </div>
+                  <div className="site-integrations">
+                    {site.gsc_property ? (
+                      <>
+                        <span className="gsc-connected"><CheckCircle2 size={13}/> Search Console · {site.gsc_property}</span>
+                        <button className="text-link" onClick={() => void loadGscProperties(site.id)}>Change property</button>
+                      </>
+                    ) : site.gsc_status === "connected" ? (
+                      <>
+                        <span className="gsc-pending"><CheckCircle2 size={13}/> Google account connected</span>
+                        <button className="primary-small" disabled={loadingPropertiesFor === site.id} onClick={() => void loadGscProperties(site.id)}>
+                          {loadingPropertiesFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Search size={13}/>} Choose property
+                        </button>
+                      </>
+                    ) : (
+                      <button className="text-link" disabled={busySiteId === site.id} onClick={() => void connectSearchConsole(site.id)}>
+                        {busySiteId === site.id ? <LoaderCircle className="spin" size={13}/> : <Plus size={13}/>} Connect Search Console
+                      </button>
+                    )}
+                  </div>
+                  {gscProperties[site.id] && gscProperties[site.id].length > 0 && (
+                    <div className="property-picker">
+                      <label htmlFor={`gsc-property-${site.id}`}>Choose an accessible Search Console property</label>
+                      <select
+                        id={`gsc-property-${site.id}`}
+                        value={gscSelections[site.id] ?? ""}
+                        onChange={(event) => setGscSelections((current) => ({ ...current, [site.id]: event.target.value }))}
+                      >
+                        {gscProperties[site.id].map((property) => (
+                          <option key={property.site_url} value={property.site_url}>{property.site_url} · {property.permission_level}</option>
+                        ))}
+                      </select>
+                      <button className="primary-small" disabled={busySiteId === site.id} onClick={() => void saveGscProperty(site.id)}>
+                        {busySiteId === site.id ? <LoaderCircle className="spin" size={13}/> : <CheckCircle2 size={13}/>} Use this property
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))
             }
