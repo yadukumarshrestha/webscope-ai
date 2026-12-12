@@ -69,7 +69,12 @@ Implemented in the repository:
 - Google Search Console read-only OAuth flow using state + PKCE.
 - AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
 - Search Console property listing/selection, on-demand Search Analytics queries, saved report snapshots and daily scheduled sync.
-- GSC sync history with 5-minute cooldown, four-run daily cap, 1,000-row snapshot limit and 90-day retention.
+- GSC sync history and trend snapshots with 5-minute cooldown, four-run daily cap, 1,000-row snapshot limit and 90-day retention.
+- GSC query-to-keyword import with saved clicks, impressions, CTR and average-position metrics; no fabricated search volume.
+- Workspace email-bound invitations, role management and invitation revocation.
+- Append-only security audit log, 365-day deletion guard and scheduled maintenance cleanup.
+- Repeatable English, Nepali and Hindi GEO/AEO prompt sets linked to manually sampled observations.
+- Local answer-readiness/entity evidence analysis; not a global answer-engine ranking.
 - Dashboard static export configuration for Cloudflare Pages; API remains a separate Worker.
 - Dashboard property picker, saved query reports and local HTML snapshot audit panel.
 - CI workflow applies all local D1 migrations, runs tests, typechecks workspaces, builds the dashboard and verifies the Pages export artifact.
@@ -78,12 +83,12 @@ Not implemented or not verified yet:
 - Actual Cloudflare Access application, Google OAuth client, D1 database and Worker deployment configuration.
 - Production login and GSC OAuth end-to-end verification.
 - Live Browser Run end-to-end verification in a configured Cloudflare account and independent review of provider egress/SSRF and redirect protections.
-- Automated scheduled GSC synchronization and trend aggregations across saved snapshots.
+- Broader GSC trend comparisons and coverage alerts beyond the current saved query-row snapshots.
 - Keyword volume/difficulty data provider and automated public competitor comparison/content-gap analysis.
 - Repeatable multi-region/prompt GEO/AEO sampling and stronger evidence capture.
 - URL Inspection is indexed-version-only; live URL testing, sitemap mutation and indexing request writes are not implemented.
 - Durable async queues, LLM model routing, autonomous research schedules, Telegram/notifications and agent approval-to-patch export.
-- Workspace invitations, global per-user/workspace quotas, immutable audit logs, account deletion/export and independent production security review.
+- Account-level data export/deletion, global per-user/workspace abuse controls, and independent production security review.
 - Actual Cloudflare Access, D1, Worker, Pages custom-domain and Google OAuth configuration; production sign-in and integration tests.
 
 This is not yet a production-deployed service. Never configure it to modify the SabdaSansar PHP website, Admin panel or database.
