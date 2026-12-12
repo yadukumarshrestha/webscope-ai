@@ -45,7 +45,7 @@ type SiteSummary = {
   created_at: string;
   gsc_status: string | null;
   gsc_property: string | null;
-  verification_token: string;
+  verification_token: string | null;
   verification_method: string;
   verified_at: string | null;
 };
@@ -292,29 +292,34 @@ async function getGscAccessToken(
   return { accessToken: nextCredentials.access_token, integration: { ...integration, credentials_ciphertext: encrypted.ciphertext, credentials_iv: encrypted.iv, token_expiry_at: expiry } };
 }
 
-async function hasDnsVerificationRecord(hostname: string, token: string): Promise<boolean> {
-  const query = new URL("https://cloudflare-dns.com/dns-query");
-  query.searchParams.set("name", `_webscope-verify.${hostname}`);
-  query.searchParams.set("type", "TXT");
+async function hasDnsVerificationRecord(hostname: string, token: string): Promise<boolean | null> {
+  try {
+    const query = new URL("https://cloudflare-dns.com/dns-query");
+    query.searchParams.set("name", `_webscope-verify.${hostname}`);
+    query.searchParams.set("type", "TXT");
 
-  const response = await fetch(query.toString(), {
-    headers: { Accept: "application/dns-json" },
-    redirect: "error"
-  });
-  if (!response.ok) return false;
-  const payload = await response.json() as {
-    Status?: number;
-    Answer?: Array<{ type?: number; data?: string }>;
-  };
-  if (payload.Status !== 0 || !Array.isArray(payload.Answer)) return false;
+    const response = await fetch(query.toString(), {
+      headers: { Accept: "application/dns-json" },
+      redirect: "error"
+    });
+    if (!response.ok) return null;
+    const payload = await response.json() as {
+      Status?: number;
+      Answer?: Array<{ type?: number; data?: string }>;
+    };
+    if (payload.Status === 3) return false; // NXDOMAIN: the record is not published.
+    if (payload.Status !== 0 || !Array.isArray(payload.Answer)) return null;
 
-  const expected = `webscope-verification=${token}`;
-  return payload.Answer.some((answer) => {
-    if (answer.type !== 16 || typeof answer.data !== "string") return false;
-    // TXT character strings may be quoted or split into adjacent quoted chunks.
-    const normalized = answer.data.match(/"([^"]*)"/g)?.map((part) => part.slice(1, -1)).join("") ?? answer.data;
-    return normalized === expected;
-  });
+    const expected = `webscope-verification=${token}`;
+    return payload.Answer.some((answer) => {
+      if (answer.type !== 16 || typeof answer.data !== "string") return false;
+      // TXT character strings may be quoted or split into adjacent quoted chunks.
+      const normalized = answer.data.match(/"([^"]*)"/g)?.map((part) => part.slice(1, -1)).join("") ?? answer.data;
+      return normalized === expected;
+    });
+  } catch {
+    return null;
+  }
 }
 
 async function listGoogleSearchConsoleProperties(accessToken: string): Promise<GscProperty[] | null> {
@@ -535,6 +540,36 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
 
 
 
+// Regenerate a DNS verification challenge for older site records that predate this feature.
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verification-token", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Only workspace owners and admins can generate verification challenges." }, 403);
+  }
+
+  const token = randomBase64Url(24);
+  const updated = await db.prepare(
+    `UPDATE sites SET verification_token = ?, verification_method = 'dns_txt',
+       verification_status = 'unverified', verified_at = NULL, verification_last_checked_at = NULL
+     WHERE id = ? AND workspace_id = ?`
+  ).bind(token, siteId, workspaceId).run();
+  if (!updated.meta.changes) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const site = await db.prepare("SELECT hostname FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ hostname: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  return c.json({
+    verification_method: "dns_txt",
+    record_name: `_webscope-verify.${site.hostname}`,
+    record_value: `webscope-verification=${token}`
+  });
+});
+
 // Site ownership is verified through a DNS TXT challenge. This endpoint only
 // queries Cloudflare's fixed DNS-over-HTTPS resolver; it never fetches the website.
 app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verify", async (c) => {
@@ -569,10 +604,8 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verify", async (c) => {
     return c.json({ error: "verification_unavailable", message: "This website does not have a verification token. Contact the workspace owner." }, 409);
   }
 
-  let matched = false;
-  try {
-    matched = await hasDnsVerificationRecord(candidate.hostname, candidate.verification_token);
-  } catch {
+  const matched = await hasDnsVerificationRecord(candidate.hostname, candidate.verification_token);
+  if (matched === null) {
     return c.json({ error: "dns_lookup_failed", message: "The public DNS verification lookup could not be completed. Try again later." }, 502);
   }
 
