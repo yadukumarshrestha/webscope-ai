@@ -57,10 +57,10 @@ Implemented in the repository:
 - Google Search Console read-only OAuth flow using state + PKCE.
 - AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
 - Search Console property listing/selection, on-demand Search Analytics queries and saved report snapshots.
-- GSC sync history with 5-minute cooldown, 12-run daily cap and 1,000-row snapshot limit.
+- GSC sync history with 5-minute cooldown, four-run daily cap, 1,000-row snapshot limit and 90-day retention.
 - Dashboard static export configuration for Cloudflare Pages; API remains a separate Worker.
 - Dashboard property picker and basic query report table.
-- CI workflow runs tests, typechecks workspaces and builds the dashboard.
+- CI workflow applies all local D1 migrations, runs tests, typechecks workspaces, builds the dashboard and verifies the Pages export artifact.
 
 Not implemented or not verified yet:
 - Actual Cloudflare Access application, Google OAuth client, D1 database and Worker deployment configuration.
@@ -68,7 +68,7 @@ Not implemented or not verified yet:
 - Live-site crawler with DNS/IP-safe egress and redirect validation.
 - Automated scheduled GSC synchronization and trend aggregations across saved snapshots.
 - Keyword research, public competitor intelligence, GEO/AEO, indexing workflow, browser agent and autonomous scheduling.
-- Production security review, audit logs, invitations, rate limits, retention and deletion controls.
+- Production security review, workspace invitations, global account/workspace quotas, audit logs and user-data deletion controls (GSC snapshots have a limited per-site quota and 90-day retention).
 
 This is not yet a production-deployed service. Never configure it to modify the SabdaSansar PHP website, Admin panel or database.
 
