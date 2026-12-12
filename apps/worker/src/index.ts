@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
 import { extractHtmlPageSignals, isSameHostnamePage } from "./crawl-utils";
-import { analyzeHtmlSnapshot } from "@webscope/core";
+import { analyzeHtmlSnapshot, normalizePublicSiteUrl } from "@webscope/core";
 
 type Bindings = {
   DB?: D1Database;
@@ -1506,6 +1506,463 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId", asyn
     if (Array.isArray(value)) robots = value;
   } catch { /* invalid provider response */ }
   return c.json({ audit_run: run, pages: pages.results ?? [], issues: issues.results ?? [], robots });
+});
+
+
+const agentDefinitions = [
+  { key: "gsc_intelligence", name: "GSC Intelligence", description: "Summarize saved Search Console query snapshots." },
+  { key: "technical_seo", name: "Technical SEO", description: "Summarize evidence from the latest technical crawl." },
+  { key: "keyword_research", name: "Keyword Research", description: "Organize manually supplied and GSC-derived search terms." },
+  { key: "competitor_intelligence", name: "Competitor Intelligence", description: "Summarize registered public competitor domains and snapshots." },
+  { key: "geo_intelligence", name: "GEO Intelligence", description: "Summarize recorded answer-engine visibility observations." },
+  { key: "aeo", name: "AEO Studio", description: "Summarize answer-readiness and recorded question observations." },
+  { key: "content_intelligence", name: "Content Intelligence", description: "Aggregate page-level content and metadata findings." },
+  { key: "indexing", name: "Indexing Intelligence", description: "Summarize crawl, robots and sitemap observations; it does not assert Google indexing." },
+  { key: "browser_research", name: "Browser Research", description: "Summarize recorded Browser Run research jobs." },
+  { key: "seo_strategy", name: "SEO Strategy", description: "Combine existing evidence into a prioritized next-step brief." }
+] as const;
+
+type AgentKey = typeof agentDefinitions[number]["key"];
+
+function isAgentKey(value: string): value is AgentKey {
+  return agentDefinitions.some((agent) => agent.key === value);
+}
+
+function classifyKeywordIntent(keyword: string): "informational" | "navigational" | "commercial" | "transactional" | "unknown" {
+  const value = keyword.toLowerCase();
+  if (/\\b(buy|price|pricing|order|book|download|subscribe|hire|purchase)\\b/.test(value)) return "transactional";
+  if (/\\b(best|top|review|compare|vs|versus|alternative|cheap)\\b/.test(value)) return "commercial";
+  if (/\\b(login|sign in|official site|website|contact|address)\\b/.test(value)) return "navigational";
+  if (/\\b(what|how|why|when|where|who|guide|meaning|tutorial|lyrics|recipe)\\b/.test(value)) return "informational";
+  return "unknown";
+}
+
+function validEvidenceUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const project = await db.prepare(
+    "SELECT id, name, language FROM keyword_projects WHERE workspace_id = ? AND site_id = ? ORDER BY created_at ASC LIMIT 1"
+  ).bind(workspaceId, siteId).first<{ id: string; name: string; language: string }>();
+  if (!project) return c.json({ project: null, keywords: [] });
+  const keywords = await db.prepare(
+    `SELECT id, keyword_text, language, search_intent, source_type, source_ref, notes, collected_at
+     FROM keyword_observations WHERE project_id = ? ORDER BY collected_at DESC LIMIT 500`
+  ).bind(project.id).all();
+  return c.json({ project, keywords: keywords.results ?? [] });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) return c.json({ error: "forbidden", message: "Your role cannot edit keyword research." }, 403);
+  const body = await readJson(c);
+  const keyword = typeof body?.keyword === "string" ? body.keyword.trim() : "";
+  if (keyword.length < 2 || keyword.length > 160) return c.json({ error: "invalid_keyword", message: "Keyword must contain 2 to 160 characters." }, 400);
+  const language = typeof body?.language === "string" && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(body.language) ? body.language : "en";
+  const requestedIntent = typeof body?.intent === "string" ? body.intent : "";
+  const intents = ["informational", "navigational", "commercial", "transactional", "unknown"];
+  const intent = intents.includes(requestedIntent) ? requestedIntent : classifyKeywordIntent(keyword);
+  const note = typeof body?.notes === "string" ? body.notes.trim().slice(0, 500) : null;
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  let project = await db.prepare(
+    "SELECT id FROM keyword_projects WHERE workspace_id = ? AND site_id = ? AND name = 'Primary keyword set' LIMIT 1"
+  ).bind(workspaceId, siteId).first<{ id: string }>();
+  if (!project) {
+    const id = crypto.randomUUID();
+    await db.prepare(
+      "INSERT OR IGNORE INTO keyword_projects (id, workspace_id, site_id, name, language, created_by) VALUES (?, ?, ?, 'Primary keyword set', ?, ?)"
+    ).bind(id, workspaceId, siteId, language, identity.id).run();
+    project = await db.prepare(
+      "SELECT id FROM keyword_projects WHERE workspace_id = ? AND site_id = ? AND name = 'Primary keyword set' LIMIT 1"
+    ).bind(workspaceId, siteId).first<{ id: string }>();
+  }
+  if (!project) return c.json({ error: "keyword_project_unavailable", message: "The keyword project could not be created." }, 500);
+
+  const normalized = keyword.toLocaleLowerCase().replace(/\\s+/g, " ");
+  const id = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO keyword_observations
+      (id, project_id, keyword_text, keyword_normalized, language, search_intent, source_type, notes, collected_by)
+     VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?)
+     ON CONFLICT(project_id, keyword_normalized) DO UPDATE SET
+       keyword_text = excluded.keyword_text, language = excluded.language,
+       search_intent = excluded.search_intent, notes = excluded.notes,
+       collected_by = excluded.collected_by, collected_at = datetime('now')`
+  ).bind(id, project.id, keyword, normalized, language, intent, note, identity.id).run();
+
+  const saved = await db.prepare(
+    "SELECT id, keyword_text, language, search_intent, source_type, notes, collected_at FROM keyword_observations WHERE project_id = ? AND keyword_normalized = ?"
+  ).bind(project.id, normalized).first();
+  return c.json({ keyword: saved, intent_basis: requestedIntent && intents.includes(requestedIntent) ? "user_selected" : "heuristic_suggestion", search_volume: null }, 201);
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/competitors", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const ownSite = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!ownSite) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  const competitors = await db.prepare(
+    `SELECT id, hostname, canonical_url, label, created_at
+     FROM competitors WHERE workspace_id = ? AND site_id = ? ORDER BY created_at DESC LIMIT 100`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ competitors: competitors.results ?? [], source_policy: "user_selected_public_domains" });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/competitors", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) return c.json({ error: "forbidden", message: "Your role cannot edit competitor research." }, 403);
+  const body = await readJson(c);
+  const rawDomain = typeof body?.url === "string" ? body.url.trim() : "";
+  let canonicalUrl: string;
+  try {
+    canonicalUrl = normalizePublicSiteUrl(rawDomain);
+  } catch {
+    return c.json({ error: "invalid_competitor_url", message: "Enter a valid public HTTP(S) website hostname." }, 400);
+  }
+  const hostname = new URL(canonicalUrl).hostname;
+  const ownSite = await db.prepare("SELECT id, hostname FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string; hostname: string }>();
+  if (!ownSite) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  if (hostname === ownSite.hostname) return c.json({ error: "same_as_own_site", message: "This is already the registered website, not a competitor." }, 400);
+  const label = typeof body?.label === "string" ? body.label.trim().slice(0, 80) || null : null;
+  const id = crypto.randomUUID();
+  await db.prepare(
+    "INSERT OR IGNORE INTO competitors (id, workspace_id, site_id, hostname, canonical_url, label, added_by) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(id, workspaceId, siteId, hostname, canonicalUrl, label, identity.id).run();
+  const saved = await db.prepare(
+    "SELECT id, hostname, canonical_url, label, created_at FROM competitors WHERE site_id = ? AND hostname = ?"
+  ).bind(siteId, hostname).first();
+  return c.json({ competitor: saved, research_type: "public_domain_only" }, 201);
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) return c.json({ error: "forbidden", message: "Your role cannot record observations." }, 403);
+  const body = await readJson(c);
+  const platform = typeof body?.platform === "string" ? body.platform : "other";
+  const resultStatus = typeof body?.result_status === "string" ? body.result_status : "not_tested";
+  const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+  const allowedPlatforms = ["chatgpt", "perplexity", "gemini", "google_ai_overview", "other"];
+  const allowedStatuses = ["observed", "not_observed", "not_tested"];
+  if (!allowedPlatforms.includes(platform) || !allowedStatuses.includes(resultStatus) || prompt.length < 3 || prompt.length > 1000) {
+    return c.json({ error: "invalid_observation", message: "Choose a supported platform/status and a prompt between 3 and 1,000 characters." }, 400);
+  }
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  const excerpt = typeof body?.answer_excerpt === "string" ? body.answer_excerpt.trim().slice(0, 2000) : null;
+  const evidenceUrl = validEvidenceUrl(body?.evidence_url);
+  const citedDomains = Array.isArray(body?.cited_domains)
+    ? body!.cited_domains.filter((item): item is string => typeof item === "string" && item.length <= 253).slice(0, 30)
+    : [];
+  const id = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO visibility_observations
+      (id, workspace_id, site_id, platform, prompt_text, result_status, answer_excerpt,
+       cited_domains_json, evidence_url, observation_method, checked_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?)`
+  ).bind(id, workspaceId, siteId, platform, prompt, resultStatus, excerpt, JSON.stringify(citedDomains), evidenceUrl, identity.id).run();
+  return c.json({
+    observation: { id, platform, prompt, result_status: resultStatus, answer_excerpt: excerpt, cited_domains: citedDomains, evidence_url: evidenceUrl },
+    observation_label: "manual_sample",
+    disclaimer: "This is a user-recorded sample, not a measured global answer-engine ranking."
+  }, 201);
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  const rows = await db.prepare(
+    `SELECT id, platform, prompt_text, result_status, answer_excerpt, cited_domains_json,
+            evidence_url, observation_method, sampled_at
+     FROM visibility_observations WHERE workspace_id = ? AND site_id = ?
+     ORDER BY sampled_at DESC LIMIT 100`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ observations: rows.results ?? [], measurement: "sampled_manual_observations" });
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const rows = await db.prepare(
+    `SELECT id, source_type, source_id, category, priority, status, title,
+            evidence_json, recommendation, proposed_patch_json, created_by, reviewed_by,
+            reviewed_at, created_at, updated_at
+     FROM recommendations WHERE workspace_id = ? AND site_id = ?
+     ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+              created_at DESC LIMIT 200`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ recommendations: rows.results ?? [], apply_policy: "no_live_site_changes" });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) return c.json({ error: "forbidden", message: "Your role cannot create recommendations." }, 403);
+  const body = await readJson(c);
+  const title = typeof body?.title === "string" ? body.title.trim() : "";
+  const recommendation = typeof body?.recommendation === "string" ? body.recommendation.trim() : "";
+  const category = typeof body?.category === "string" ? body.category.slice(0, 60) : "general";
+  const priority = typeof body?.priority === "string" ? body.priority : "medium";
+  if (title.length < 3 || title.length > 180 || recommendation.length < 10 || recommendation.length > 3000 ||
+      !["critical", "high", "medium", "low"].includes(priority)) {
+    return c.json({ error: "invalid_recommendation", message: "Provide a title, detailed recommendation and supported priority." }, 400);
+  }
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  const evidence = body?.evidence && typeof body.evidence === "object" && !Array.isArray(body.evidence) ? body.evidence : {};
+  const id = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO recommendations
+      (id, workspace_id, site_id, source_type, category, priority, status, title, evidence_json, recommendation, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`
+  ).bind(id, workspaceId, siteId, typeof body?.source_type === "string" ? body.source_type.slice(0, 60) : "manual",
+    category, priority, title, JSON.stringify(evidence), recommendation, identity.id).run();
+  await db.prepare(
+    "INSERT INTO approval_events (id, recommendation_id, workspace_id, actor_user_id, decision) VALUES (?, ?, ?, ?, 'submitted')"
+  ).bind(crypto.randomUUID(), id, workspaceId, identity.id).run();
+  return c.json({ recommendation: { id, title, category, priority, status: "draft", recommendation } }, 201);
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations/:recommendationId/submit", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const recommendationId = c.req.param("recommendationId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) return c.json({ error: "forbidden", message: "Your role cannot submit recommendations." }, 403);
+  const updated = await db.prepare(
+    `UPDATE recommendations SET status = 'pending_approval', updated_at = datetime('now')
+     WHERE id = ? AND workspace_id = ? AND site_id = ? AND status = 'draft'`
+  ).bind(recommendationId, workspaceId, siteId).run();
+  if (!updated.meta.changes) return c.json({ error: "not_found_or_invalid_state", message: "Draft recommendation not found." }, 409);
+  await db.prepare(
+    "INSERT INTO approval_events (id, recommendation_id, workspace_id, actor_user_id, decision) VALUES (?, ?, ?, ?, 'submitted')"
+  ).bind(crypto.randomUUID(), recommendationId, workspaceId, identity.id).run();
+  return c.json({ status: "pending_approval" });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations/:recommendationId/review", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const recommendationId = c.req.param("recommendationId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin"].includes(membership.role)) return c.json({ error: "forbidden", message: "Only owners and admins can approve recommendations." }, 403);
+  const body = await readJson(c);
+  const decision = body?.decision === "approved" ? "approved" : body?.decision === "rejected" ? "rejected" : "";
+  if (!decision) return c.json({ error: "invalid_decision", message: "Decision must be approved or rejected." }, 400);
+  const comment = typeof body?.comment === "string" ? body.comment.trim().slice(0, 1000) : null;
+  const updated = await db.prepare(
+    `UPDATE recommendations SET status = ?, reviewed_by = ?, reviewed_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = ? AND workspace_id = ? AND site_id = ? AND status = 'pending_approval'`
+  ).bind(decision, identity.id, recommendationId, workspaceId, siteId).run();
+  if (!updated.meta.changes) return c.json({ error: "not_found_or_invalid_state", message: "Pending recommendation not found." }, 409);
+  await db.prepare(
+    "INSERT INTO approval_events (id, recommendation_id, workspace_id, actor_user_id, decision, comment) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(crypto.randomUUID(), recommendationId, workspaceId, identity.id, decision, comment).run();
+  return c.json({ status: decision, applies_to_live_website: false });
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/agents", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  return c.json({ agents: agentDefinitions, execution_mode: "deterministic_evidence_aggregation", paid_ai: false });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/:agentKey/run", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const agentKey = c.req.param("agentKey");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) return c.json({ error: "forbidden", message: "Your role cannot start agent runs." }, 403);
+  if (!isAgentKey(agentKey)) return c.json({ error: "unknown_agent", message: "This agent module does not exist." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const recent = await db.prepare(
+    "SELECT COUNT(*) AS count FROM agent_runs WHERE workspace_id = ? AND created_at >= datetime('now', '-1 day')"
+  ).bind(workspaceId).first<{ count: number }>();
+  if ((recent?.count ?? 0) >= 40) return c.json({ error: "agent_daily_limit", message: "This workspace has reached its 40 agent-run daily limit." }, 429);
+
+  const runId = crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO agent_runs (id, workspace_id, site_id, agent_key, status, created_by, started_at) VALUES (?, ?, ?, ?, 'running', ?, datetime('now'))"
+  ).bind(runId, workspaceId, siteId, agentKey, identity.id).run();
+
+  try {
+    let output: Record<string, unknown> = {};
+    const evidence: Record<string, unknown>[] = [];
+
+    if (agentKey === "technical_seo" || agentKey === "content_intelligence" || agentKey === "indexing" || agentKey === "browser_research" || agentKey === "seo_strategy") {
+      const audit = await db.prepare(
+        `SELECT id, pages_crawled, issue_count, total_urls, robots_json, summary_json, completed_at
+         FROM audit_runs WHERE workspace_id = ? AND site_id = ? AND status = 'completed'
+         ORDER BY created_at DESC LIMIT 1`
+      ).bind(workspaceId, siteId).first<Record<string, unknown>>();
+      if (audit) evidence.push({ type: "audit_run", ...audit });
+      if (!audit && ["technical_seo", "content_intelligence", "indexing", "browser_research", "seo_strategy"].includes(agentKey)) {
+        output = { message: "A completed technical crawl is required before this module can produce a site-specific summary." };
+      } else if (audit) {
+        if (agentKey === "technical_seo" || agentKey === "content_intelligence" || agentKey === "browser_research") {
+          const grouped = await db.prepare(
+            `SELECT severity, COUNT(*) AS count FROM audit_issues WHERE audit_run_id = ? GROUP BY severity`
+          ).bind(audit.id).all<{ severity: string; count: number }>();
+          output = { pages_crawled: audit.pages_crawled, total_urls: audit.total_urls, issue_count: audit.issue_count, findings_by_severity: grouped.results ?? [] };
+        } else if (agentKey === "indexing") {
+          output = { robots_observations: audit.robots_json ? JSON.parse(String(audit.robots_json)) : [], indexing_status: "not_measured", note: "A crawl or robots result does not prove Google has indexed a URL. Connect Search Console or use the URL Inspection API for indexing evidence." };
+        }
+      }
+    }
+
+    if (agentKey === "gsc_intelligence" || agentKey === "seo_strategy") {
+      const gsc = await db.prepare(
+        `SELECT id, property_url, dimension, start_date, end_date, row_count, created_at
+         FROM gsc_sync_runs WHERE workspace_id = ? AND site_id = ? AND status = 'completed'
+         ORDER BY created_at DESC LIMIT 1`
+      ).bind(workspaceId, siteId).first<Record<string, unknown>>();
+      if (gsc) {
+        evidence.push({ type: "gsc_snapshot", ...gsc });
+        const totals = await db.prepare(
+          "SELECT SUM(clicks) AS clicks, SUM(impressions) AS impressions FROM gsc_performance_rows WHERE sync_run_id = ?"
+        ).bind(gsc.id).first<{ clicks: number | null; impressions: number | null }>();
+        output = { ...output, latest_gsc_snapshot: gsc, clicks_in_saved_rows: totals?.clicks ?? 0, impressions_in_saved_rows: totals?.impressions ?? 0, metrics_scope: "saved_rows_only" };
+      }
+    }
+
+    if (agentKey === "keyword_research") {
+      const keywords = await db.prepare(
+        `SELECT COUNT(*) AS total, COUNT(DISTINCT search_intent) AS intents
+         FROM keyword_observations ko INNER JOIN keyword_projects kp ON kp.id = ko.project_id
+         WHERE kp.workspace_id = ? AND kp.site_id = ?`
+      ).bind(workspaceId, siteId).first<{ total: number; intents: number }>();
+      output = { saved_keyword_count: keywords?.total ?? 0, intent_categories_present: keywords?.intents ?? 0, search_volume: "not_available_without_a_data_provider" };
+      if ((keywords?.total ?? 0) > 0) evidence.push({ type: "keyword_observations", count: keywords?.total ?? 0 });
+    }
+
+    if (agentKey === "competitor_intelligence") {
+      const competitors = await db.prepare(
+        "SELECT id, hostname, canonical_url, label FROM competitors WHERE workspace_id = ? AND site_id = ? ORDER BY created_at DESC LIMIT 50"
+      ).bind(workspaceId, siteId).all();
+      output = { registered_public_competitors: competitors.results ?? [], comparison_metrics: "not_measured_yet" };
+      evidence.push({ type: "competitor_registry", count: competitors.results?.length ?? 0 });
+    }
+
+    if (agentKey === "geo_intelligence" || agentKey === "aeo" || agentKey === "seo_strategy") {
+      const observations = await db.prepare(
+        `SELECT platform, result_status, COUNT(*) AS count
+         FROM visibility_observations WHERE workspace_id = ? AND site_id = ?
+         GROUP BY platform, result_status`
+      ).bind(workspaceId, siteId).all();
+      if ((observations.results?.length ?? 0) > 0) evidence.push({ type: "visibility_observations", rows: observations.results });
+      if (agentKey === "geo_intelligence" || agentKey === "aeo") {
+        output = { sampled_observations: observations.results ?? [], measurement: "manual_sampled_not_global_rankings" };
+      }
+    }
+
+    const needsData = evidence.length === 0 && !["keyword_research", "competitor_intelligence", "geo_intelligence", "aeo"].includes(agentKey);
+    const status = needsData ? "needs_data" : "completed";
+    const finalOutput = {
+      agent: agentKey,
+      result_type: "evidence_aggregation",
+      status,
+      message: needsData ? "No source data is available yet. Complete the required integration or audit first." : "Summary generated from saved WebScope evidence only.",
+      output
+    };
+    await db.prepare(
+      "UPDATE agent_runs SET status = ?, output_json = ?, evidence_json = ?, completed_at = datetime('now') WHERE id = ?"
+    ).bind(status, JSON.stringify(finalOutput), JSON.stringify(evidence), runId).run();
+    return c.json({ run: { id: runId, ...finalOutput, evidence } }, status === "completed" ? 200 : 409);
+  } catch {
+    await db.prepare(
+      "UPDATE agent_runs SET status = 'failed', error_code = 'agent_execution_failed', completed_at = datetime('now') WHERE id = ?"
+    ).bind(runId).run();
+    return c.json({ error: "agent_failed", message: "The agent module could not summarize the available evidence." }, 500);
+  }
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/runs", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const runs = await db.prepare(
+    `SELECT id, agent_key, status, output_json, evidence_json, error_code, created_at, completed_at
+     FROM agent_runs WHERE workspace_id = ? AND site_id = ?
+     ORDER BY created_at DESC LIMIT 30`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ runs: runs.results ?? [] });
 });
 
 app.notFound((c) => c.json({ error: "not_found", message: "The requested API route does not exist." }, 404));
