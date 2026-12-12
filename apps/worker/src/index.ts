@@ -43,6 +43,8 @@ type SiteSummary = {
   label: string | null;
   verification_status: "unverified" | "verified";
   created_at: string;
+  gsc_status: string | null;
+  gsc_property: string | null;
 };
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -222,12 +224,13 @@ function configuredHttpsUrl(value?: string, allowLocalHttp = false): string | nu
   }
 }
 
-function dashboardRedirect(c: { env: Bindings; redirect(url: string, status?: 301 | 302 | 303 | 307 | 308): Response }, result: string, siteId?: string): Response {
+function dashboardRedirect(c: { env: Bindings; redirect(url: string, status?: 301 | 302 | 303 | 307 | 308): Response }, result: string, siteId?: string, workspaceId?: string): Response {
   const origin = configuredHttpsUrl(c.env.DASHBOARD_ORIGIN, c.env.APP_ENV !== "production");
   if (!origin) return new Response("Dashboard redirect is not configured.", { status: 503 });
   const target = new URL("/", origin);
   target.searchParams.set("gsc", result);
   if (siteId) target.searchParams.set("site", siteId);
+  if (workspaceId) target.searchParams.set("workspace", workspaceId);
   return c.redirect(target.toString(), 302);
 }
 
@@ -429,8 +432,14 @@ app.get("/api/v1/workspaces/:workspaceId/sites", async (c) => {
   if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
 
   const sites = await db.prepare(
-    `SELECT id, hostname, canonical_url, label, verification_status, created_at
-     FROM sites WHERE workspace_id = ? ORDER BY created_at DESC`
+    `SELECT s.id, s.hostname, s.canonical_url, s.label, s.verification_status, s.created_at,
+            i.status AS gsc_status, i.external_account_ref AS gsc_property
+     FROM sites s
+     LEFT JOIN integrations i
+       ON i.site_id = s.id AND i.workspace_id = s.workspace_id
+      AND i.provider = 'google-search-console'
+     WHERE s.workspace_id = ?
+     ORDER BY s.created_at DESC`
   ).bind(workspaceId).all<SiteSummary>();
   return c.json({ sites: sites.results ?? [] });
 });
@@ -566,19 +575,19 @@ app.get("/api/v1/oauth/google/callback", async (c) => {
   const siteId = pending.site_id;
   const providerError = c.req.query("error");
   const code = c.req.query("code") ?? "";
-  if (providerError || !code || code.length > 4096) return dashboardRedirect(c, "denied", siteId);
+  if (providerError || !code || code.length > 4096) return dashboardRedirect(c, "denied", siteId, pending.workspace_id);
 
   const membership = await findMembership(db, pending.workspace_id, identity.id);
   if (!membership || !["owner", "admin", "analyst"].includes(membership.role)) {
-    return dashboardRedirect(c, "forbidden", siteId);
+    return dashboardRedirect(c, "forbidden", siteId, pending.workspace_id);
   }
   const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
     .bind(siteId, pending.workspace_id).first<{ id: string }>();
-  if (!site) return dashboardRedirect(c, "site_missing", siteId);
+  if (!site) return dashboardRedirect(c, "site_missing", siteId, pending.workspace_id);
 
   const redirectUri = configuredHttpsUrl(c.env.GOOGLE_REDIRECT_URI, c.env.APP_ENV !== "production");
   if (!redirectUri || !c.env.GOOGLE_CLIENT_ID || !c.env.GOOGLE_CLIENT_SECRET || !c.env.TOKEN_ENCRYPTION_KEY) {
-    return dashboardRedirect(c, "not_configured", siteId);
+    return dashboardRedirect(c, "not_configured", siteId, pending.workspace_id);
   }
 
   try {
@@ -604,7 +613,7 @@ app.get("/api/v1/oauth/google/callback", async (c) => {
       token_type?: string;
       scope?: string;
     };
-    if (!tokenResponse.ok || !tokenData.access_token) return dashboardRedirect(c, "token_exchange_failed", siteId);
+    if (!tokenResponse.ok || !tokenData.access_token) return dashboardRedirect(c, "token_exchange_failed", siteId, pending.workspace_id);
 
     const existing = await loadGscIntegration(db, pending.workspace_id, siteId);
     let previousRefreshToken: string | undefined;
@@ -637,9 +646,9 @@ app.get("/api/v1/oauth/google/callback", async (c) => {
          last_synced_at = NULL`
     ).bind(crypto.randomUUID(), pending.workspace_id, siteId, encrypted.ciphertext, encrypted.iv, expiry, scopes).run();
 
-    return dashboardRedirect(c, "connected", siteId);
+    return dashboardRedirect(c, "connected", siteId, pending.workspace_id);
   } catch {
-    return dashboardRedirect(c, "callback_failed", siteId);
+    return dashboardRedirect(c, "callback_failed", siteId, pending.workspace_id);
   }
 });
 
