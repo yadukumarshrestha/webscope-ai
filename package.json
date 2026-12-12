@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.2.0",
   "packageManager": "pnpm@9.15.0",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22.19.0" },
   "scripts": {
     "dev": "pnpm --filter @webscope/dashboard dev",
     "dev:worker": "pnpm --filter @webscope/worker dev",
