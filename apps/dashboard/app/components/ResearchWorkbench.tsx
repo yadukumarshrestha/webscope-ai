@@ -64,6 +64,9 @@ export function ResearchWorkbench({ workspaceId, sites, role }: Props) {
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [inspections, setInspections] = useState<UrlInspection[]>([]);
+  const [inspectionUrl, setInspectionUrl] = useState("");
+  const [latestInspection, setLatestInspection] = useState<InspectionResult | null>(null);
   const [keyword, setKeyword] = useState("");
   const [language, setLanguage] = useState("en");
   const [competitorUrl, setCompetitorUrl] = useState("");
