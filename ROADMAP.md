@@ -7,7 +7,8 @@
 - [x] Cloudflare Access JWT authentication middleware (configuration still required).
 - [x] Workspace creation, listing, membership enforcement and role-aware site registration.
 - [x] Dashboard account connection, workspace and site registration UI.
-- [ ] Site ownership verification and workspace invitations/role management.
+- [x] DNS TXT ownership challenge and verification endpoint with per-site retry limit.
+- [ ] Workspace invitations and role management.
 
 ## Phase 2 — Technical SEO
 - [x] Deterministic HTML snapshot analyzer: title, description, H1, language, viewport, canonical and image alt.
