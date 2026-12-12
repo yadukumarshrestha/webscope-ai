@@ -5,7 +5,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // The dashboard currently has no server-only routes or runtime rendering.
   // Export static assets for Cloudflare Pages; the API stays on a separate Worker.
-  output: "export"
+  output: "export",
+  transpilePackages: ["@webscope/core"]
 };
 
 export default nextConfig;
