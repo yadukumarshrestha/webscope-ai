@@ -2321,6 +2321,77 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/competitors", async (c) 
   return c.json({ competitor: saved, research_type: "public_domain_only" }, 201);
 });
 
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-prompt-sets", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const sets = await db.prepare(
+    `SELECT id, name, language, locale, created_by, created_at
+     FROM visibility_prompt_sets WHERE workspace_id = ? AND site_id = ?
+     ORDER BY created_at DESC LIMIT 50`
+  ).bind(workspaceId, siteId).all<{
+    id: string; name: string; language: string; locale: string; created_by: string; created_at: string;
+  }>();
+  const result = [];
+  for (const set of sets.results ?? []) {
+    const items = await db.prepare(
+      "SELECT id, sort_order, prompt_text, intent FROM visibility_prompt_items WHERE prompt_set_id = ? ORDER BY sort_order"
+    ).bind(set.id).all();
+    result.push({ ...set, prompts: items.results ?? [] });
+  }
+  return c.json({ prompt_sets: result, execution_mode: "manual_reproducible_sampling" });
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-prompt-sets", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your role cannot create GEO/AEO prompt sets." }, 403);
+  }
+  const body = await readJson(c);
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  const language = typeof body?.language === "string" && /^[a-z]{2,3}$/.test(body.language) ? body.language : "en";
+  const locale = typeof body?.locale === "string" && /^[a-z]{2,3}-[A-Za-z0-9]{2,8}$/.test(body.locale) ? body.locale : "en-US";
+  const prompts = Array.isArray(body?.prompts)
+    ? body.prompts.filter((item): item is string => typeof item === "string").map((item) => item.trim())
+    : [];
+  if (name.length < 3 || name.length > 100 || prompts.length < 1 || prompts.length > 20 ||
+      prompts.some((item) => item.length < 8 || item.length > 1000)) {
+    return c.json({ error: "invalid_prompt_set", message: "A prompt set needs a 3–100 character name and 1–20 prompts, each 8–1,000 characters." }, 400);
+  }
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const id = crypto.randomUUID();
+  try {
+    await db.prepare(
+      "INSERT INTO visibility_prompt_sets (id, workspace_id, site_id, name, language, locale, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(id, workspaceId, siteId, name, language, locale, identity.id).run();
+  } catch {
+    return c.json({ error: "prompt_set_exists", message: "A prompt set with this name already exists for this website." }, 409);
+  }
+  await db.batch(prompts.map((prompt, sortOrder) => db.prepare(
+    "INSERT INTO visibility_prompt_items (id, prompt_set_id, sort_order, prompt_text, intent) VALUES (?, ?, ?, ?, 'discovery')"
+  ).bind(crypto.randomUUID(), id, sortOrder, prompt)));
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "visibility.prompt_set_created", "visibility_prompt_set", id, { language, locale, prompt_count: prompts.length });
+  return c.json({
+    prompt_set: {
+      id, name, language, locale,
+      prompts: prompts.map((prompt, sortOrder) => ({ sort_order: sortOrder, prompt_text: prompt }))
+    },
+    execution_mode: "manual_reproducible_sampling",
+    disclaimer: "The prompt set stores a repeatable test protocol only. It does not automatically query answer engines."
+  }, 201);
+});
+
 app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations", async (c) => {
   const db = getDatabase(c)!;
   const identity = c.get("identity");
@@ -2346,13 +2417,26 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations"
   const citedDomains = Array.isArray(body?.cited_domains)
     ? body!.cited_domains.filter((item): item is string => typeof item === "string" && item.length <= 253).slice(0, 30)
     : [];
+  const promptSetId = typeof body?.prompt_set_id === "string" ? body.prompt_set_id : null;
+  const promptItemId = typeof body?.prompt_item_id === "string" ? body.prompt_item_id : null;
+  if ((promptSetId && !promptItemId) || (!promptSetId && promptItemId)) {
+    return c.json({ error: "invalid_prompt_reference", message: "Provide both a prompt set and prompt item, or neither." }, 400);
+  }
+  if (promptSetId && promptItemId) {
+    const promptRef = await db.prepare(
+      `SELECT i.id FROM visibility_prompt_items i
+       INNER JOIN visibility_prompt_sets p ON p.id = i.prompt_set_id
+       WHERE p.id = ? AND i.id = ? AND p.workspace_id = ? AND p.site_id = ? LIMIT 1`
+    ).bind(promptSetId, promptItemId, workspaceId, siteId).first<{ id: string }>();
+    if (!promptRef) return c.json({ error: "prompt_reference_not_found", message: "The prompt item does not belong to this website's prompt set." }, 400);
+  }
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO visibility_observations
       (id, workspace_id, site_id, platform, prompt_text, result_status, answer_excerpt,
-       cited_domains_json, evidence_url, observation_method, checked_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?)`
-  ).bind(id, workspaceId, siteId, platform, prompt, resultStatus, excerpt, JSON.stringify(citedDomains), evidenceUrl, identity.id).run();
+       cited_domains_json, evidence_url, observation_method, checked_by, prompt_set_id, prompt_item_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)`
+  ).bind(id, workspaceId, siteId, platform, prompt, resultStatus, excerpt, JSON.stringify(citedDomains), evidenceUrl, identity.id, promptSetId, promptItemId).run();
   return c.json({
     observation: { id, platform, prompt, result_status: resultStatus, answer_excerpt: excerpt, cited_domains: citedDomains, evidence_url: evidenceUrl },
     observation_label: "manual_sample",
@@ -2372,7 +2456,7 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations",
   if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
   const rows = await db.prepare(
     `SELECT id, platform, prompt_text, result_status, answer_excerpt, cited_domains_json,
-            evidence_url, observation_method, sampled_at
+            evidence_url, observation_method, sampled_at, prompt_set_id, prompt_item_id
      FROM visibility_observations WHERE workspace_id = ? AND site_id = ?
      ORDER BY sampled_at DESC LIMIT 100`
   ).bind(workspaceId, siteId).all();
