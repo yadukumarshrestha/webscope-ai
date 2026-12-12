@@ -14,11 +14,11 @@ WebScope AI is designed for multi-site workspaces. It combines technical SEO ana
 
 ## Repository layout
 
-- `apps/dashboard` — Next.js + TypeScript web dashboard.
-- `apps/worker` — Cloudflare Worker API (Hono), authentication and workspace/site endpoints.
+- `apps/dashboard` — Next.js + TypeScript dashboard, Access connection flow, workspace and site management.
+- `apps/worker` — Cloudflare Worker API (Hono), Access JWT verification, workspace/site authorization and Google Search Console API.
 - `packages/core` — shared types and deterministic HTML SEO analysis.
 - `database` — Cloudflare D1 schema and migrations.
-- `docs` — architecture, security, authentication and roadmap.
+- `docs` — architecture, security, authentication, GSC and roadmap.
 
 ## Local development
 
@@ -32,7 +32,7 @@ pnpm dev
 
 The dashboard runs on port 3000. The API Worker runs on port 8787 when started with `pnpm dev:worker`.
 
-Copy `.env.example` to `.env.local` for local-only configuration. Protected API routes intentionally fail closed until Cloudflare Access and D1 are configured. To run the app locally, you still need a valid Access assertion or a dedicated local identity-test setup; do not disable production authentication to make local development easier.
+Copy `.env.example` for the dashboard and `apps/worker/.dev.vars.example` to `apps/worker/.dev.vars` for local Worker configuration. Protected routes fail closed until Cloudflare Access and D1 are configured. Do not create a development bypass that disables production authentication.
 
 ## Cloud deployment (not yet deployed)
 
@@ -42,24 +42,30 @@ Copy `.env.example` to `.env.local` for local-only configuration. Protected API 
 - Optional object storage: Cloudflare R2.
 - Optional browser research: provider adapter, disabled until explicitly configured.
 
-See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Technical SEO Engine](docs/TECHNICAL-SEO-ENGINE.md), and [Security](docs/SECURITY.md).
+See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Google Search Console](docs/GOOGLE-SEARCH-CONSOLE.md), [Technical SEO Engine](docs/TECHNICAL-SEO-ENGINE.md), and [Security](docs/SECURITY.md).
 
 ## Current status
 
 Implemented in the repository:
 - Initial multi-site dashboard and API foundation.
-- Deterministic HTML snapshot SEO analyzer and core test cases.
-- Cloudflare Access JWT verification middleware for protected API routes.
-- User identity synchronization and workspace membership enforcement.
-- Workspace creation/list/detail endpoints and workspace-scoped site registration/listing.
-- D1 migration for identity records and membership lookup index.
-- GitHub Actions test/typecheck workflow (execution status should be checked in Actions).
+- Deterministic HTML snapshot SEO analyzer and automated test cases.
+- Cloudflare Access JWT verification for protected API routes.
+- Verified user identity synchronization and workspace membership enforcement.
+- Workspace create/list/detail APIs; workspace-scoped website registration and listing.
+- Responsive dashboard flow for Access sign-in, workspace setup and site registration.
+- Google Search Console read-only OAuth flow using state + PKCE.
+- AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
+- Search Console property listing/selection and on-demand Search Analytics query API.
+- Dashboard property picker and basic query report table.
+- CI workflow runs tests, typechecks workspaces and builds the dashboard.
 
 Not implemented or not verified yet:
-- Cloudflare Access application setup and live login.
-- Remote D1 database creation/migration and Worker deployment.
-- Full end-to-end auth/workspace tests against a real D1 database.
-- DNS/IP-safe live crawler, Google Search Console OAuth, keyword research, GEO/AEO, browser agent and autonomous scheduling.
+- Actual Cloudflare Access application, Google OAuth client, D1 database and Worker deployment configuration.
+- Production login and GSC OAuth end-to-end verification.
+- Live-site crawler with DNS/IP-safe egress and redirect validation.
+- Persisted/scheduled GSC synchronization and GSC trend dashboards.
+- Keyword research, public competitor intelligence, GEO/AEO, indexing workflow, browser agent and autonomous scheduling.
+- Production security review, audit logs, invitations, rate limits, retention and deletion controls.
 
 This is not yet a production-deployed service. Never configure it to modify the SabdaSansar PHP website, Admin panel or database.
 
