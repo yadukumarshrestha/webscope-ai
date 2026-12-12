@@ -56,7 +56,9 @@ Implemented in the repository:
 - Responsive dashboard flow for Access sign-in, workspace setup and site registration.
 - Google Search Console read-only OAuth flow using state + PKCE.
 - AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
-- Search Console property listing/selection and on-demand Search Analytics query API.
+- Search Console property listing/selection, on-demand Search Analytics queries and saved report snapshots.
+- GSC sync history with 5-minute cooldown, 12-run daily cap and 1,000-row snapshot limit.
+- Dashboard static export configuration for Cloudflare Pages; API remains a separate Worker.
 - Dashboard property picker and basic query report table.
 - CI workflow runs tests, typechecks workspaces and builds the dashboard.
 
@@ -64,7 +66,7 @@ Not implemented or not verified yet:
 - Actual Cloudflare Access application, Google OAuth client, D1 database and Worker deployment configuration.
 - Production login and GSC OAuth end-to-end verification.
 - Live-site crawler with DNS/IP-safe egress and redirect validation.
-- Persisted/scheduled GSC synchronization and GSC trend dashboards.
+- Automated scheduled GSC synchronization and trend aggregations across saved snapshots.
 - Keyword research, public competitor intelligence, GEO/AEO, indexing workflow, browser agent and autonomous scheduling.
 - Production security review, audit logs, invitations, rate limits, retention and deletion controls.
 
