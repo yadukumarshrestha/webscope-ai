@@ -153,3 +153,84 @@
  .audit-result-summary{align-items:flex-start;flex-direction:column}
  .audit-finding-top{align-items:flex-start}
 }
+
+/* Live crawl reports and research workbench */
+.inline-error,.inline-success{display:flex;align-items:flex-start;gap:7px;font-size:10px;line-height:1.5;margin:8px 0;padding:8px 10px;border-radius:7px}
+.inline-error{background:#fff4f2;border:1px solid #f2ddda;color:#a64d42}
+.inline-success{background:#f1faf5;border:1px solid #d9eee2;color:#267d59}
+.crawl-panel{display:grid;gap:9px;padding:13px 17px;background:#fbfdfd;border-top:1px solid #edf1f4}
+.crawl-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.crawl-panel-heading>div{display:grid;gap:4px;min-width:0}
+.crawl-panel-heading strong{font:700 11px Manrope,sans-serif;color:#344956}
+.crawl-panel-heading span{font-size:9px;color:#85949e}
+.crawl-panel-heading .primary-small{margin:0;flex:0 0 auto}
+.crawl-panel-actions{display:flex;align-items:center;justify-content:flex-start}
+.crawl-panel-actions .text-link{margin:0}
+.crawl-run-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid #eaf0f2;border-radius:7px;background:#fff;font-size:9px;color:#748591}
+.crawl-run-row strong{text-transform:capitalize;color:#405765}
+.crawl-run-row .text-link{margin:0}
+.crawl-result{display:grid;gap:8px;padding:11px;background:#fff;border:1px solid #e8eef1;border-radius:8px}
+.crawl-result-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.crawl-result-heading strong{font:700 10px Manrope,sans-serif;color:#36515d;text-transform:capitalize}
+.crawl-result-heading span{font-size:9px;color:#84939d}
+.crawl-robots{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:9px;color:#71858f}
+.crawl-page-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #eff3f5}
+.crawl-page-row>span{display:grid;gap:4px;min-width:0}
+.crawl-page-row strong{font-size:10px;color:#425765;overflow-wrap:anywhere}
+.crawl-page-row small{font-size:9px;color:#8998a2}
+.crawl-page-row a{color:#0b8179}
+.crawl-issue-row{display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-top:1px solid #eff3f5}
+.crawl-issue-row>div{display:grid;gap:4px;min-width:0}
+.crawl-issue-row strong{font-size:10px;color:#495c68}
+.crawl-issue-row small{font-size:9px;line-height:1.5;color:#86949e}
+.research-workbench{margin:30px 0 35px;padding:21px 22px;background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:0 3px 14px #17353a05}
+.workbench-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
+.workbench-heading h2{font:700 17px Manrope,sans-serif;color:#253847;margin:5px 0}
+.workbench-heading p{font-size:11px;line-height:1.6;color:#82909d;margin:0;max-width:70ch}
+.workbench-site-select{display:grid;gap:6px;min-width:190px}
+.workbench-site-select label{font-size:10px;font-weight:700;color:#68788a}
+.workbench-site-select select,.workbench-form select,.agent-run-controls select{border:1px solid #dfe6ed;border-radius:7px;padding:9px 10px;background:#fff;color:#263647;font:11px 'DM Sans';outline-color:#0f8b83;min-width:0}
+.workbench-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 0 15px;margin-bottom:14px;border-bottom:1px solid #edf1f4}
+.workbench-toolbar .outline-button{font-size:10px}
+.workbench-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.workbench-card{min-width:0;border:1px solid #e9eef1;border-radius:10px;padding:14px;background:#fcfdfd}
+.workbench-card-heading{display:flex;align-items:center;gap:8px;color:#0b8279;margin-bottom:12px}
+.workbench-card-heading strong{font:700 11px Manrope,sans-serif;color:#344956}
+.workbench-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.workbench-form input,.workbench-form textarea{width:100%;min-width:0;border:1px solid #dfe6ed;border-radius:7px;padding:9px 10px;background:#fff;color:#263647;font:11px 'DM Sans';outline-color:#0f8b83}
+.workbench-form input:focus,.workbench-form textarea:focus{border-color:#8bcac0}
+.workbench-form .primary-small{margin:0;white-space:nowrap}
+.workbench-form.vertical-form{grid-template-columns:minmax(0,1fr)}
+.workbench-form.vertical-form .primary-small{justify-self:start}
+.research-list{display:grid;gap:0;margin-top:11px}
+.research-list-row,.recommendation-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #edf1f3}
+.research-list-row>span:first-child{display:grid;gap:4px;min-width:0;font-size:10px;color:#405665;overflow-wrap:anywhere}
+.research-list-row small,.recommendation-row small{font-size:9px;color:#8a98a3;line-height:1.4}
+.recommendation-row>div:first-child{display:grid;gap:4px;min-width:0}
+.recommendation-row strong{font-size:10px;color:#405665;overflow-wrap:anywhere}
+.recommendation-actions{display:flex;gap:8px;flex:0 0 auto}
+.recommendation-actions .text-link,.recommendation-row>.text-link{margin:0}
+.agent-run-controls{display:flex;align-items:center;gap:8px}
+.agent-run-controls select{flex:1}
+.agent-run-controls .primary-small{margin:0}
+.agent-result{max-height:210px;overflow:auto;padding:10px;border:1px solid #e7eef1;border-radius:7px;background:#f6f9fa;color:#536773;font-size:9px;white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-workbench-card{grid-column:1/-1}
+.research-workbench .site-muted{font-size:9px;line-height:1.5}
+.research-workbench .audit-privacy-note{margin-top:10px}
+@media(max-width:860px){
+ .workbench-grid{grid-template-columns:1fr}
+ .workbench-heading{flex-direction:column}
+ .workbench-site-select{width:100%}
+ .workbench-site-select select{width:100%}
+}
+@media(max-width:700px){
+ .research-workbench{padding:16px 13px}
+ .crawl-panel{padding:12px}
+ .crawl-panel-heading{align-items:flex-start;flex-direction:column}
+ .crawl-run-row{align-items:flex-start;flex-direction:column}
+ .workbench-form{grid-template-columns:minmax(0,1fr)}
+ .workbench-form .primary-small{justify-self:start}
+ .agent-workbench-card{grid-column:auto}
+ .agent-run-controls{align-items:stretch;flex-direction:column}
+ .agent-run-controls .primary-small{justify-self:start}
+}
