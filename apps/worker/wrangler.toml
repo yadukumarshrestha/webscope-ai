@@ -1,0 +1,16 @@
+name = "webscope-ai-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-09"
+workers_dev = true
+
+[vars]
+APP_ENV = "development"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "webscope-ai-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "../../database/migrations"
+
+[triggers]
+crons = []
