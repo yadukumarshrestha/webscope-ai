@@ -761,6 +761,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
     throw error;
   }
 
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "site.registered", "site", siteId, { hostname });
   return c.json({
     site: { id: siteId, hostname, canonical_url: canonicalUrl, label, verification_status: "unverified", verification_token: verificationToken, verification_method: "dns_txt", verified_at: null, gsc_status: null, gsc_property: null, last_synced_at: null }
   }, 201);
