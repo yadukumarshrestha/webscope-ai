@@ -2189,36 +2189,49 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords/import-from-gsc
   }
   if (!project) return c.json({ error: "keyword_project_unavailable", message: "The keyword project could not be created." }, 500);
 
-  const imported: Array<{ keyword: string; clicks: number; impressions: number; position: number }> = [];
-  const statements: D1PreparedStatement[] = [];
+  const aggregated = new Map<string, { keyword: string; clicks: number; impressions: number; weightedPosition: number }>();
   for (const row of rows.results ?? []) {
     let keys: unknown;
     try { keys = JSON.parse(row.keys_json); } catch { continue; }
     const query = Array.isArray(keys) && typeof keys[0] === "string" ? keys[0].trim() : "";
     if (query.length < 2 || query.length > 160) continue;
     const normalized = query.toLocaleLowerCase().replace(/\s+/g, " ");
-    const keywordId = crypto.randomUUID();
-    const intent = classifyKeywordIntent(query);
-    statements.push(db.prepare(
-      `INSERT INTO keyword_observations
-        (id, project_id, keyword_text, keyword_normalized, language, search_intent,
-         source_type, source_ref, notes, collected_by)
-       VALUES (?, ?, ?, ?, 'und', ?, 'search_console', ?, ?, ?)
-       ON CONFLICT(project_id, keyword_normalized) DO UPDATE SET
-         source_ref = CASE WHEN keyword_observations.source_type = 'search_console'
-           THEN excluded.source_ref ELSE keyword_observations.source_ref END,
-         collected_at = CASE WHEN keyword_observations.source_type = 'search_console'
-           THEN datetime('now') ELSE keyword_observations.collected_at END`
-    ).bind(
-      keywordId, project.id, query, normalized, intent, syncRunId,
-      "Imported from Google Search Console query snapshot; language not inferred.",
-      identity.id
-    ));
+    const current = aggregated.get(normalized) ?? { keyword: query, clicks: 0, impressions: 0, weightedPosition: 0 };
+    const impressions = row.impressions ?? 0;
+    current.clicks += row.clicks ?? 0;
+    current.impressions += impressions;
+    current.weightedPosition += (row.position ?? 0) * impressions;
+    aggregated.set(normalized, current);
+  }
+
+  const imported: Array<{ keyword: string; clicks: number; impressions: number; position: number }> = [];
+  const statements: D1PreparedStatement[] = [];
+  for (const [normalized, metric] of aggregated) {
     const saved = await db.prepare(
-      "SELECT id FROM keyword_observations WHERE project_id = ? AND keyword_normalized = ? LIMIT 1"
-    ).bind(project.id, normalized).first<{ id: string }>();
-    // If the observation is new, its generated ID is known; for an existing manual keyword, retain the manual source row.
-    const observationId = saved?.id ?? keywordId;
+      "SELECT id, source_type FROM keyword_observations WHERE project_id = ? AND keyword_normalized = ? LIMIT 1"
+    ).bind(project.id, normalized).first<{ id: string; source_type: string }>();
+    const keywordId = saved?.id ?? crypto.randomUUID();
+    const intent = classifyKeywordIntent(metric.keyword);
+    if (!saved) {
+      statements.push(db.prepare(
+        `INSERT INTO keyword_observations
+          (id, project_id, keyword_text, keyword_normalized, language, search_intent,
+           source_type, source_ref, notes, collected_by)
+         VALUES (?, ?, ?, ?, 'und', ?, 'search_console', ?, ?, ?)`
+      ).bind(
+        keywordId, project.id, metric.keyword, normalized, intent, syncRunId,
+        "Imported from a Google Search Console query snapshot; language is not inferred.",
+        identity.id
+      ));
+    } else if (saved.source_type === "search_console") {
+      statements.push(db.prepare(
+        `UPDATE keyword_observations
+         SET source_ref = ?, search_intent = ?, collected_by = ?, collected_at = datetime('now')
+         WHERE id = ? AND source_type = 'search_console'`
+      ).bind(syncRunId, intent, identity.id, saved.id));
+    }
+
+    const averagePosition = metric.impressions > 0 ? metric.weightedPosition / metric.impressions : 0;
     statements.push(db.prepare(
       `INSERT INTO keyword_gsc_metrics
         (id, workspace_id, site_id, keyword_observation_id, sync_run_id, clicks, impressions, ctr, average_position)
@@ -2228,10 +2241,12 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords/import-from-gsc
          ctr = excluded.ctr, average_position = excluded.average_position,
          collected_at = datetime('now')`
     ).bind(
-      crypto.randomUUID(), workspaceId, siteId, observationId, syncRunId,
-      row.clicks ?? 0, row.impressions ?? 0, row.ctr ?? 0, row.position ?? 0
+      crypto.randomUUID(), workspaceId, siteId, keywordId, syncRunId,
+      metric.clicks, metric.impressions,
+      metric.impressions > 0 ? metric.clicks / metric.impressions : 0,
+      averagePosition
     ));
-    imported.push({ keyword: query, clicks: row.clicks ?? 0, impressions: row.impressions ?? 0, position: row.position ?? 0 });
+    imported.push({ keyword: metric.keyword, clicks: metric.clicks, impressions: metric.impressions, position: averagePosition });
   }
 
   // Insert batches stay below D1's per-batch statement limit.
