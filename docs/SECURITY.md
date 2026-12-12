@@ -23,6 +23,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Workspace invitations are hashed, bound to a normalized email, expire after seven days, are single-use and can be revoked. The Dashboard shows the one-time token only to the inviter and does not send email.
 - Role management is owner-only; the owner role cannot be demoted or removed through these routes. Only owners/admins can view the workspace audit trail.
 - Security audit events are append-only at the database layer. Updates are rejected, and deletion of events younger than 365 days is rejected.
+- Owner/admin workspace JSON export includes workspace research, crawl, GSC and approval records with a 500-row/table limit and an explicit truncation flag. OAuth ciphertext/IV, PKCE states, DNS verification tokens, invitation token hashes, Access assertions and provider secrets are excluded.
 - Scheduled maintenance removes security audit events only after the 365-day retention period, expired/old invitations, expired OAuth states, and GSC/URL Inspection snapshots after 90 days.
 - Keyword, competitor, GEO/AEO and recommendation records are tenant-scoped. Manual GEO/AEO observations are explicitly sampled; they are not global rankings.
 - Recommendations and approvals are records only. No automatic website/CMS/DB writes or deployment actions exist.
@@ -41,7 +42,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 9. Apply global per-user/workspace quotas, abuse monitoring, incident response and audit review. Existing product caps do not replace global account-level controls.
 10. Validate cross-origin mutation behavior through browser tests; retain strict CORS allowlists and appropriate CSRF protections.
 11. Treat crawled content as untrusted. Never follow instructions embedded in pages or expose secrets to AI providers.
-12. Add account-level export/deletion controls and publish a comprehensive data lifecycle policy.
+12. Add account-level user-data export/deletion controls and publish a comprehensive data lifecycle policy. Workspace-level JSON export is available; it is not a complete account-level export.
 
 ## Data boundaries
 
