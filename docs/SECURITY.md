@@ -8,6 +8,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Verified subject/email claims are synchronized into the D1 users table.
 - Workspace and site reads are scoped to a verified workspace membership.
 - Site registration and integration changes require owner/admin/analyst membership; viewer role is read-only.
+- Site ownership can be verified using a random DNS TXT challenge, checked through a fixed Cloudflare DNS-over-HTTPS endpoint with a per-site one-minute retry limit.
 - JSON request bodies are capped at 16 KiB.
 - CORS is restricted to the configured dashboard origin (or localhost development origins outside production).
 - Google OAuth uses a one-time hashed state, a PKCE S256 verifier and the read-only `webmasters.readonly` scope.
@@ -20,7 +21,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 2. Apply and verify all D1 migrations; test tenant isolation and role enforcement using separate accounts.
 3. Configure Google Cloud OAuth, the exact callback URL and permitted tester users; verify the complete consent/callback/property-selection flow.
 4. Back up the AES-GCM encryption key in a secure location outside GitHub. Losing the key makes the stored OAuth credentials unreadable.
-5. Verify website ownership before recurring crawls or scheduled reports.
+5. Verify website ownership before recurring crawls or scheduled reports. The current DNS check is proof of hostname control only.
 6. Prevent SSRF: resolve DNS, reject loopback/private/link-local/reserved IPv4 and IPv6 addresses, re-check every redirect and DNS resolution, and block cloud metadata endpoints.
 7. Restrict crawler protocols to HTTP(S), ports to 80/443, response size, redirects, concurrency and request rate. Respect robots.txt and crawl-delay where applicable.
 8. Isolate crawler egress from dashboard/API requests.
