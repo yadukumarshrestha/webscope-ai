@@ -11,7 +11,8 @@
 - [ ] Workspace invitations and role management.
 
 ## Phase 2 — Technical SEO
-- [x] Deterministic HTML snapshot analyzer: title, description, H1, language, viewport, canonical and image alt.
+- [x] Deterministic HTML snapshot analyzer: title, description, H1, language, viewport, canonical, image alt, robots directives, JSON-LD and Open Graph.
+- [x] Dashboard local HTML snapshot analysis (browser-only; no file upload).
 - [ ] Secure live crawler with DNS/IP validation at request time and redirect re-validation.
 - [ ] robots.txt and sitemap discovery.
 - [ ] Status-code, internal-link, structured-data and performance checks.
