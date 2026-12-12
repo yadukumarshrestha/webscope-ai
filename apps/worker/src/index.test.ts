@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { app } from "./index";
+import worker, { app } from "./index";
 import { getSearchConsolePropertyHostname, isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
 
 describe("Worker API security boundary", () => {
@@ -46,6 +46,29 @@ describe("Worker API security boundary", () => {
     );
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toMatchObject({ error: "origin_not_allowed" });
+  });
+
+  it("keeps the production Worker scheduled handler wired", () => {
+    expect(typeof worker.fetch).toBe("function");
+    expect(typeof worker.scheduled).toBe("function");
+  });
+
+  it("protects the new crawl, indexing and research APIs behind Cloudflare Access", async () => {
+    const paths = [
+      "/api/v1/workspaces/workspace-1/sites/site-1/crawls",
+      "/api/v1/workspaces/workspace-1/sites/site-1/url-inspections",
+      "/api/v1/workspaces/workspace-1/sites/site-1/gsc/sitemaps",
+      "/api/v1/workspaces/workspace-1/sites/site-1/keywords",
+      "/api/v1/workspaces/workspace-1/sites/site-1/competitors",
+      "/api/v1/workspaces/workspace-1/sites/site-1/visibility-observations",
+      "/api/v1/workspaces/workspace-1/sites/site-1/recommendations",
+      "/api/v1/workspaces/workspace-1/sites/site-1/agents"
+    ];
+    for (const path of paths) {
+      const response = await app.request(path, { method: "GET" }, { APP_ENV: "test" });
+      expect(response.status, path).toBe(503);
+      await expect(response.json()).resolves.toMatchObject({ error: "authentication_not_configured" });
+    }
   });
 
   it("rejects requests with no signed Access assertion", async () => {
