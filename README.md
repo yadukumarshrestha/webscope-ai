@@ -14,9 +14,10 @@ WebScope AI is designed for multi-site workspaces. It combines technical SEO ana
 
 ## Repository layout
 
-- `apps/dashboard` — Next.js + TypeScript dashboard, Access connection flow, workspace and site management.
-- `apps/worker` — Cloudflare Worker API (Hono), Access JWT verification, workspace/site authorization and Google Search Console API.
-- `packages/core` — shared types and deterministic HTML SEO analysis.
+- `apps/dashboard` — Next.js + TypeScript responsive dashboard, workspace management, live crawl controls, GSC reports, research and approvals.
+- `apps/worker` — Cloudflare Worker API (Hono), Access JWT verification, tenant-scoped APIs, Browser Run adapter and Google Search Console integrations.
+- `apps/worker/src/crawl-utils.ts` — robots, sitemap and HTML signal parsers.
+- `packages/core` — deterministic HTML SEO analysis and safe URL normalization.
 - `database` — Cloudflare D1 schema and migrations.
 - `docs` — architecture, security, authentication, GSC and roadmap.
 
@@ -40,9 +41,9 @@ Copy `.env.example` for the dashboard and `apps/worker/.dev.vars.example` to `ap
 - API and scheduled jobs: Cloudflare Workers.
 - Database: Cloudflare D1.
 - Optional object storage: Cloudflare R2.
-- Optional browser research: provider adapter, disabled until explicitly configured.
+- Optional live crawling: Cloudflare Browser Run adapter, disabled until account/token settings are configured.
 
-See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Google Search Console](docs/GOOGLE-SEARCH-CONSOLE.md), [Site Ownership Verification](docs/SITE-OWNERSHIP-VERIFICATION.md), [Cloudflare Deployment](docs/CLOUDFLARE-DEPLOYMENT.md), [Technical SEO Engine](docs/TECHNICAL-SEO-ENGINE.md), and [Security](docs/SECURITY.md).
+See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Google Search Console](docs/GOOGLE-SEARCH-CONSOLE.md), [Site Ownership Verification](docs/SITE-OWNERSHIP-VERIFICATION.md), [Technical SEO Engine](docs/TECHNICAL-SEO-ENGINE.md), [Research and Approvals](docs/RESEARCH-GEO-APPROVALS-AGENTS.md), [Cloudflare Deployment](docs/CLOUDFLARE-DEPLOYMENT.md), and [Security](docs/SECURITY.md).
 
 ## Current status
 
@@ -54,6 +55,15 @@ Implemented in the repository:
 - Verified user identity synchronization and workspace membership enforcement.
 - Workspace create/list/detail APIs; workspace-scoped website registration and listing.
 - DNS TXT site ownership challenge generation and rate-limited verification through a fixed DoH resolver.
+- Optional Cloudflare Browser Run async crawl adapter for verified sites, robots-aware sitemap/link discovery, crawl job history and stored page-level findings.
+- Browser Run limits: maximum 10 pages per audit, three jobs per rolling day and one audit per site every six hours.
+- Google URL Inspection read-only API, inspection history and per-site request quota.
+- Keyword Lab manual entries with heuristic intent; source attribution is saved and search volume is not fabricated.
+- Public competitor domain registry (registration only, not automated benchmarking).
+- Manual sampled GEO/AEO observations with explicit observed / not observed / not tested labels.
+- Recommendation drafts, submit/review approval transitions and event history; approvals never write to customer sites.
+- Ten deterministic evidence-agent modules that aggregate saved WebScope data and return needs-data when source data is missing.
+- Dashboard live crawl controls, URL indexing inspection, keyword/competitor forms, GEO/AEO sample logging, approvals and evidence-agent workbench.
 - Responsive dashboard flow for Access sign-in, workspace setup and site registration.
 - Google Search Console read-only OAuth flow using state + PKCE.
 - AES-GCM encrypted Google credential storage in D1; refresh-token refresh support.
@@ -66,10 +76,14 @@ Implemented in the repository:
 Not implemented or not verified yet:
 - Actual Cloudflare Access application, Google OAuth client, D1 database and Worker deployment configuration.
 - Production login and GSC OAuth end-to-end verification.
-- Live-site crawler with DNS/IP-safe egress and redirect validation.
+- Live Browser Run end-to-end verification in a configured Cloudflare account and independent review of provider egress/SSRF and redirect protections.
 - Automated scheduled GSC synchronization and trend aggregations across saved snapshots.
-- Keyword research, public competitor intelligence, GEO/AEO, indexing workflow, browser agent and autonomous scheduling.
-- Production security review, workspace invitations, global account/workspace quotas, audit logs and user-data deletion controls (GSC snapshots have a limited per-site quota and 90-day retention).
+- Keyword volume/difficulty data provider and automated public competitor comparison/content-gap analysis.
+- Repeatable multi-region/prompt GEO/AEO sampling and stronger evidence capture.
+- URL Inspection is indexed-version-only; live URL testing, sitemap mutation and indexing request writes are not implemented.
+- Durable async queues, LLM model routing, autonomous research schedules, Telegram/notifications and agent approval-to-patch export.
+- Workspace invitations, global per-user/workspace quotas, immutable audit logs, account deletion/export and independent production security review.
+- Actual Cloudflare Access, D1, Worker, Pages custom-domain and Google OAuth configuration; production sign-in and integration tests.
 
 This is not yet a production-deployed service. Never configure it to modify the SabdaSansar PHP website, Admin panel or database.
 
