@@ -9,6 +9,7 @@ import {
 import { analyzeAnswerReadiness, analyzeHtmlSnapshot, normalizePublicSiteUrl, type AuditFinding, type AnswerReadinessResult } from "@webscope/core";
 import { CrawlPanel } from "./components/CrawlPanel";
 import { ResearchWorkbench } from "./components/ResearchWorkbench";
+import { WorkspaceGovernance } from "./components/WorkspaceGovernance";
 
 type User = { id: string; email: string; displayName: string };
 type Workspace = { id: string; name: string; role: "owner" | "admin" | "analyst" | "viewer" };
@@ -755,6 +756,11 @@ export default function Home() {
         <ResearchWorkbench
           workspaceId={selectedWorkspaceId}
           sites={sites}
+          role={selectedWorkspace?.role}
+        />
+
+        <WorkspaceGovernance
+          workspaceId={selectedWorkspaceId}
           role={selectedWorkspace?.role}
         />
 
