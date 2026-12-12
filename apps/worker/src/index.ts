@@ -1510,6 +1510,209 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId", asyn
 });
 
 
+
+type GoogleUrlInspectionResult = {
+  indexStatusResult?: {
+    verdict?: string;
+    coverageState?: string;
+    indexingState?: string;
+    robotsTxtState?: string;
+    pageFetchState?: string;
+    googleCanonical?: string;
+    userCanonical?: string;
+    lastCrawlTime?: string;
+    sitemap?: string[];
+    referringUrls?: string[];
+  };
+  mobileUsabilityResult?: { verdict?: string; issues?: Array<{ issueType?: string; severity?: string }> };
+  richResultsResult?: { verdict?: string; detectedItems?: Array<{ richResultType?: string; items?: unknown[] }> };
+};
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your role cannot inspect URLs." }, 403);
+  }
+
+  const body = await readJson(c);
+  const rawUrl = typeof body?.url === "string" ? body.url.trim() : "";
+  if (!rawUrl || rawUrl.length > 2048) {
+    return c.json({ error: "invalid_inspection_url", message: "Provide a URL up to 2,048 characters." }, 400);
+  }
+
+  const site = await db.prepare(
+    "SELECT id, hostname FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1"
+  ).bind(siteId, workspaceId).first<{ id: string; hostname: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  let inspectionUrl: string;
+  try {
+    const url = new URL(rawUrl);
+    if (!isSameHostnamePage(site.hostname, url.toString())) throw new Error("host mismatch");
+    url.hash = "";
+    inspectionUrl = url.toString();
+  } catch {
+    return c.json({ error: "inspection_url_outside_site", message: "Inspect only an HTTP(S) URL on the exact registered website hostname, using standard web ports." }, 400);
+  }
+
+  const token = await getGscAccessToken(c.env, db, workspaceId, siteId);
+  if (!token) return c.json({ error: "gsc_reconnect_required", message: "Connect or re-authorize Google Search Console first." }, 409);
+  const propertyUrl = token.integration.external_account_ref;
+  if (!propertyUrl || !isRelatedSearchConsoleProperty(site.hostname, propertyUrl)) {
+    return c.json({ error: "gsc_property_not_selected", message: "Select a Search Console property that matches this website first." }, 409);
+  }
+
+  const inspectionId = crypto.randomUUID();
+  const reservation = await db.prepare(
+    `INSERT INTO url_inspection_runs
+      (id, workspace_id, site_id, requested_by, property_url, inspection_url, result_json)
+     SELECT ?, ?, ?, ?, ?, ?, '{}'
+     WHERE (SELECT COUNT(*) FROM url_inspection_runs
+            WHERE site_id = ? AND created_at >= datetime('now', '-1 day')) < 20
+       AND NOT EXISTS (
+            SELECT 1 FROM url_inspection_runs
+            WHERE site_id = ? AND inspection_url = ?
+              AND created_at >= datetime('now', '-5 minutes')
+       )
+     RETURNING id`
+  ).bind(inspectionId, workspaceId, siteId, identity.id, propertyUrl, inspectionUrl, siteId, siteId, inspectionUrl)
+    .first<{ id: string }>();
+
+  if (!reservation) {
+    return c.json({
+      error: "url_inspection_rate_limited",
+      message: "WebScope allows up to 20 URL inspections per website per rolling day and one inspection of the same URL every five minutes."
+    }, 429);
+  }
+
+  const languageCode = typeof body?.language_code === "string" &&
+    /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(body.language_code)
+      ? body.language_code
+      : "en-US";
+
+  try {
+    const response = await fetch("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token.accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify({ inspectionUrl, siteUrl: propertyUrl, languageCode }),
+      redirect: "error"
+    });
+
+    const payload = await response.json() as {
+      inspectionResult?: GoogleUrlInspectionResult;
+      error?: { code?: number; message?: string };
+    };
+    if (!response.ok || !payload.inspectionResult) {
+      const errorCode = response.status === 403 ? "property_permission_error" :
+        response.status === 429 ? "google_quota_exceeded" : "google_inspection_failed";
+      await db.prepare(
+        "UPDATE url_inspection_runs SET error_code = ?, result_json = '{}' WHERE id = ?"
+      ).bind(errorCode, inspectionId).run();
+      const status = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
+      return c.json({
+        error: errorCode,
+        message: response.status === 429
+          ? "Google Search Console URL Inspection quota was reached. Try later."
+          : response.status === 403
+            ? "The connected Google account cannot inspect this property."
+            : "Google Search Console could not inspect this URL."
+      }, status);
+    }
+
+    const result = payload.inspectionResult;
+    const index = result.indexStatusResult ?? {};
+    const stored = {
+      index_status: {
+        verdict: index.verdict ?? "UNKNOWN",
+        coverage_state: index.coverageState ?? null,
+        indexing_state: index.indexingState ?? null,
+        robots_txt_state: index.robotsTxtState ?? null,
+        page_fetch_state: index.pageFetchState ?? null,
+        google_canonical: index.googleCanonical ?? null,
+        user_canonical: index.userCanonical ?? null,
+        last_crawl_time: index.lastCrawlTime ?? null,
+        sitemaps: (index.sitemap ?? []).slice(0, 20),
+        referring_urls: (index.referringUrls ?? []).slice(0, 20)
+      },
+      mobile_usability: result.mobileUsabilityResult ? {
+        verdict: result.mobileUsabilityResult.verdict ?? "UNKNOWN",
+        issues: (result.mobileUsabilityResult.issues ?? []).slice(0, 20)
+      } : null,
+      rich_results: result.richResultsResult ? {
+        verdict: result.richResultsResult.verdict ?? "UNKNOWN",
+        detected_items: (result.richResultsResult.detectedItems ?? []).slice(0, 20).map((item) => ({
+          type: item.richResultType ?? "unknown",
+          item_count: Array.isArray(item.items) ? item.items.length : 0
+        }))
+      } : null,
+      source: "Google Search Console URL Inspection API",
+      inspected_version: "indexed_version_only"
+    };
+
+    await db.prepare(
+      `UPDATE url_inspection_runs
+       SET verdict = ?, coverage_state = ?, indexing_state = ?, page_fetch_state = ?,
+           robots_txt_state = ?, last_crawl_time = ?, result_json = ?
+       WHERE id = ?`
+    ).bind(
+      stored.index_status.verdict,
+      stored.index_status.coverage_state,
+      stored.index_status.indexing_state,
+      stored.index_status.page_fetch_state,
+      stored.index_status.robots_txt_state,
+      stored.index_status.last_crawl_time,
+      JSON.stringify(stored),
+      inspectionId
+    ).run();
+
+    return c.json({
+      inspection: {
+        id: inspectionId,
+        url: inspectionUrl,
+        property: propertyUrl,
+        ...stored,
+        inspected_at: new Date().toISOString()
+      },
+      quota: { webscope_daily_limit: 20, repeat_url_cooldown_seconds: 300 }
+    }, 201);
+  } catch {
+    await db.prepare(
+      "UPDATE url_inspection_runs SET error_code = 'inspection_transport_error', result_json = '{}' WHERE id = ?"
+    ).bind(inspectionId).run();
+    return c.json({ error: "inspection_transport_error", message: "The URL Inspection request could not be completed." }, 502);
+  }
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const history = await db.prepare(
+    `SELECT id, property_url, inspection_url, verdict, coverage_state, indexing_state,
+            page_fetch_state, robots_txt_state, last_crawl_time, error_code, created_at
+     FROM url_inspection_runs
+     WHERE workspace_id = ? AND site_id = ?
+     ORDER BY created_at DESC LIMIT 20`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ inspections: history.results ?? [], measurement: "google_indexed_version" });
+});
+
 const agentDefinitions = [
   { key: "gsc_intelligence", name: "GSC Intelligence", description: "Summarize saved Search Console query snapshots." },
   { key: "technical_seo", name: "Technical SEO", description: "Summarize evidence from the latest technical crawl." },
