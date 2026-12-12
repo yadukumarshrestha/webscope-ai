@@ -200,17 +200,17 @@ export function analyzeAnswerReadiness(input: HtmlAuditInput): AnswerReadinessRe
   }
 
   const html = input.html;
-  const title = textContent(html.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title\\s*>/i)?.[1] ?? "");
-  const metas = [...html.matchAll(/<meta\\b[^>]*>/gi)].map(([tag]) => tag);
+  const title = textContent(html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] ?? "");
+  const metas = [...html.matchAll(/<meta\b[^>]*>/gi)].map(([tag]) => tag);
   const description = metas.find(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "description");
   const descriptionText = description ? firstAttribute(description[0], "content")?.trim() ?? "" : "";
-  const h1Count = countMatches(html, /<h1\\b[^>]*>/gi);
-  const canonicalTag = [...html.matchAll(/<link\\b[^>]*>/gi)].map(([tag]) => tag).find((tag) =>
-    (firstAttribute(tag, "rel") ?? "").toLowerCase().split(/\\s+/).includes("canonical")
+  const h1Count = countMatches(html, /<h1\b[^>]*>/gi);
+  const canonicalTag = [...html.matchAll(/<link\b[^>]*>/gi)].map(([tag]) => tag).find((tag) =>
+    (firstAttribute(tag, "rel") ?? "").toLowerCase().split(/\s+/).includes("canonical")
   );
   const canonicalUrl = canonicalTag ? firstAttribute(canonicalTag, "href") ?? null : null;
 
-  const scripts = [...html.matchAll(/<script\\b[^>]*type\\s*=\\s*(?:"application\\/ld\\+json"|'application\\/ld\\+json')[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)];
+  const scripts = [...html.matchAll(/<script\b[^>]*type\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json')[^>]*>([\s\S]*?)<\/script\s*>/gi)];
   const objects: Record<string, unknown>[] = [];
   for (const script of scripts.slice(0, 20)) {
     try { collectJsonLdObjects(JSON.parse(script[1].trim()), objects); } catch { /* invalid JSON-LD is reported by the technical audit */ }
@@ -231,10 +231,10 @@ export function analyzeAnswerReadiness(input: HtmlAuditInput): AnswerReadinessRe
     return (typeof author === "string" && author.trim().length > 0) ||
       (!!author && typeof author === "object" && !Array.isArray(author) && typeof (author as Record<string, unknown>).name === "string");
   });
-  const hasDate = objects.some((item) => typeof item.datePublished === "string" && /^\\d{4}-\\d{2}-\\d{2}/.test(item.datePublished));
+  const hasDate = objects.some((item) => typeof item.datePublished === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.datePublished));
   const sameAsCount = objects.reduce((sum, item) => {
     const values = Array.isArray(item.sameAs) ? item.sameAs : typeof item.sameAs === "string" ? [item.sameAs] : [];
-    return sum + values.filter((value) => typeof value === "string" && /^https:\\/\\//i.test(value)).length;
+    return sum + values.filter((value) => typeof value === "string" && /^https:\/\//i.test(value)).length;
   }, 0);
 
   const signal = (
