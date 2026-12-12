@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeHtmlSnapshot, normalizePublicSiteUrl } from "./index";
+import { analyzeAnswerReadiness, analyzeHtmlSnapshot, normalizePublicSiteUrl } from "./index";
 
 describe("analyzeHtmlSnapshot", () => {
   it("reports missing title, description, H1, language, viewport and canonical", () => {
@@ -97,5 +97,39 @@ describe("normalizePublicSiteUrl", () => {
   it("rejects non-HTTP protocols and credentials", () => {
     expect(() => normalizePublicSiteUrl("file:///etc/passwd")).toThrow();
     expect(() => normalizePublicSiteUrl("https://user:pass@example.com")).toThrow();
+  });
+});
+
+
+describe("analyzeAnswerReadiness", () => {
+  it("reports only evidence present in the supplied HTML snapshot", () => {
+    const html = `<html lang="en"><head>
+      <title>Reliable Example Guide</title>
+      <meta name="description" content="A detailed guide explaining this topic with practical context and sources.">
+      <link rel="canonical" href="https://example.com/guide">
+      <script type="application/ld+json">
+        {"@context":"https://schema.org","@graph":[
+          {"@type":"Article","headline":"Reliable Example Guide","author":{"@type":"Person","name":"A. Author"},"datePublished":"2026-10-01"},
+          {"@type":"Organization","name":"Example Publisher","sameAs":["https://example.com/about"]}
+        ]}
+      </script>
+    </head><body><h1>Reliable Example Guide</h1></body></html>`;
+    const result = analyzeAnswerReadiness({ html, pageUrl: "https://example.com/guide" });
+    const ids = result.signals.filter((signal) => signal.status === "observed").map((signal) => signal.key);
+    expect(result.measurement).toBe("page_snapshot_evidence_only");
+    expect(result.structured_types).toEqual(expect.arrayContaining(["Article", "Person", "Organization"]));
+    expect(result.named_entities).toEqual(expect.arrayContaining(["Reliable Example Guide", "A. Author", "Example Publisher"]));
+    expect(ids).toEqual(expect.arrayContaining(["page_title", "page_description", "primary_heading", "typed_entity", "article_attribution", "organization_entity", "person_entity", "entity_linking"]));
+  });
+
+  it("does not invent entities or global answer-engine visibility", () => {
+    const result = analyzeAnswerReadiness({
+      html: "<html><head><title>Simple page</title></head><body><h1>Simple page</h1></body></html>",
+      pageUrl: "https://example.com/"
+    });
+    expect(result.structured_types).toEqual([]);
+    expect(result.named_entities).toEqual([]);
+    expect(result.signals.every((signal) => ["observed", "not_observed", "not_tested"].includes(signal.status))).toBe(true);
+    expect(result.measurement).toBe("page_snapshot_evidence_only");
   });
 });
