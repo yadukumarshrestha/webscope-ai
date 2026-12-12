@@ -9,8 +9,12 @@ The shared core package provides `analyzeHtmlSnapshot`, a deterministic analyzer
 - Missing document language and mobile viewport declaration.
 - Missing or multiple canonical links.
 - Images without an alt attribute.
+- Robots meta directives, including noindex, nofollow and conflicting duplicate robots tags.
+- JSON-LD presence, parse validity and basic typed-entity shape checks.
+- Open Graph title/description coverage for social previews.
+- Responsive viewport width declaration.
 
-Findings include a stable rule ID, severity, page URL, evidence and a recommendation. The analyzer does not call an AI provider and does not make network requests.
+Findings include a stable rule ID, severity, page URL, evidence and a recommendation. Checks are deterministic heuristics, not a substitute for Google's Rich Results Test or Schema Markup Validator; presence of JSON-LD does not guarantee rich-result eligibility. The analyzer does not call an AI provider and does not make network requests.
 
 ## Safety boundary
 
