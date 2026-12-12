@@ -1724,7 +1724,7 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId/links"
     `SELECT COUNT(*) AS link_count,
             COUNT(DISTINCT target_url) AS unique_targets,
             COUNT(DISTINCT source_url) AS source_pages,
-            SUM(CASE WHEN rel_nofollow = 1 THEN 1 ELSE 0 END) AS nofollow_count
+            COALESCE(SUM(CASE WHEN rel_nofollow = 1 THEN 1 ELSE 0 END), 0) AS nofollow_count
      FROM audit_links WHERE audit_run_id = ?`
   ).bind(auditRunId).first<{
     link_count: number; unique_targets: number; source_pages: number; nofollow_count: number;
@@ -1763,17 +1763,26 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId/export
   const issues = await db.prepare(
     `SELECT 'issue' AS record_type, url, NULL AS status, NULL AS http_status,
             title, NULL AS description, NULL AS canonical_url, NULL AS word_count,
-            NULL AS h1_count, rule_id, severity, recommendation
+            NULL AS h1_count, rule_id, severity, recommendation,
+            NULL AS source_url, NULL AS target_url, NULL AS anchor_text, NULL AS rel_nofollow
      FROM audit_issues WHERE audit_run_id = ?`
   ).bind(auditRunId).all();
-  const columns = ["record_type", "url", "status", "http_status", "title", "description", "canonical_url", "word_count", "h1_count", "rule_id", "severity", "recommendation"];
+  const links = await db.prepare(
+    `SELECT 'link' AS record_type, source_url AS url, NULL AS status, NULL AS http_status,
+            anchor_text AS title, NULL AS description, target_url AS canonical_url,
+            NULL AS word_count, NULL AS h1_count, 'INTERNAL_LINK' AS rule_id,
+            CASE WHEN rel_nofollow = 1 THEN 'nofollow' ELSE 'follow' END AS severity,
+            NULL AS recommendation, source_url, target_url, anchor_text, rel_nofollow
+     FROM audit_links WHERE audit_run_id = ? ORDER BY source_url, target_url`
+  ).bind(auditRunId).all();
+  const columns = ["record_type", "url", "status", "http_status", "title", "description", "canonical_url", "word_count", "h1_count", "rule_id", "severity", "recommendation", "source_url", "target_url", "anchor_text", "rel_nofollow"];
   const csvCell = (value: unknown) => {
     let textValue = value === null || value === undefined ? "" : String(value);
     // Prevent spreadsheet formula execution when CSV is opened in Excel/Sheets.
     if (/^[\s]*[=+@-]/.test(textValue)) textValue = "'" + textValue;
     return '"' + textValue.replace(/"/g, '""') + '"';
   };
-  const rows = [...(pages.results ?? []), ...(issues.results ?? [])] as Array<Record<string, unknown>>;
+  const rows = [...(pages.results ?? []), ...(issues.results ?? []), ...(links.results ?? [])] as Array<Record<string, unknown>>;
   const csv = [columns.join(","), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(","))].join("\r\n");
   return new Response("\uFEFF" + csv, {
     headers: {
