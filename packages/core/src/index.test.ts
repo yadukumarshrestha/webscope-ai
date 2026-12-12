@@ -23,6 +23,60 @@ describe("analyzeHtmlSnapshot", () => {
     expect(ids).toContain("IMAGE_ALT_MISSING");
   });
 
+  it("detects noindex, nofollow and duplicate robots directives", () => {
+    const html = `<html lang="en"><head>
+      <title>Example</title><meta name="description" content="Example page">
+      <meta name="robots" content="noindex, nofollow">
+      <meta name="robots" content="index,follow">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <link rel="canonical" href="https://example.com/">
+    </head><body><h1>Example</h1></body></html>`;
+    const ids = analyzeHtmlSnapshot({ html, pageUrl: "https://example.com/" }).map((finding) => finding.ruleId);
+    expect(ids).toContain("ROBOTS_META_MULTIPLE");
+    expect(ids).toContain("ROBOTS_NOINDEX");
+    expect(ids).toContain("ROBOTS_NOFOLLOW");
+  });
+
+  it("validates JSON-LD structured data and reports malformed or untyped objects", () => {
+    const valid = `<html lang="en"><head>
+      <title>Example</title><meta name="description" content="Example page">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <link rel="canonical" href="https://example.com/">
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Example"}</script>
+    </head><body><h1>Example</h1></body></html>`;
+    const validIds = analyzeHtmlSnapshot({ html: valid, pageUrl: "https://example.com/" }).map((finding) => finding.ruleId);
+    expect(validIds).not.toContain("STRUCTURED_DATA_MISSING");
+    expect(validIds).not.toContain("STRUCTURED_DATA_INVALID_JSON");
+
+    const malformed = valid.replace(
+      '{"@context":"https://schema.org","@type":"Article","headline":"Example"}',
+      '{"@type":'
+    );
+    const malformedIds = analyzeHtmlSnapshot({ html: malformed, pageUrl: "https://example.com/" }).map((finding) => finding.ruleId);
+    expect(malformedIds).toContain("STRUCTURED_DATA_INVALID_JSON");
+
+    const untyped = valid.replace(
+      '{"@context":"https://schema.org","@type":"Article","headline":"Example"}',
+      '{"name":"No schema type"}'
+    );
+    const untypedIds = analyzeHtmlSnapshot({ html: untyped, pageUrl: "https://example.com/" }).map((finding) => finding.ruleId);
+    expect(untypedIds).toContain("STRUCTURED_DATA_TYPE_MISSING");
+  });
+
+  it("checks Open Graph metadata and device-width viewport", () => {
+    const html = `<html lang="en"><head>
+      <title>Example</title><meta name="description" content="Example page">
+      <meta name="viewport" content="initial-scale=1">
+      <meta property="og:title" content="Example social title">
+      <link rel="canonical" href="https://example.com/">
+      <script type="application/ld+json">{"@type":"Article"}</script>
+    </head><body><h1>Example</h1></body></html>`;
+    const findings = analyzeHtmlSnapshot({ html, pageUrl: "https://example.com/" });
+    const ids = findings.map((finding) => finding.ruleId);
+    expect(ids).toContain("OPEN_GRAPH_INCOMPLETE");
+    expect(ids).toContain("MOBILE_VIEWPORT_WIDTH");
+  });
+
   it("rejects oversized HTML snapshots", () => {
     expect(() => analyzeHtmlSnapshot({ html: "x".repeat(512 * 1024 + 1), pageUrl: "https://example.com/" })).toThrow(/512 KiB/);
   });
