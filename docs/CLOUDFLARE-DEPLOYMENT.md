@@ -50,6 +50,7 @@ Set non-secret Worker variables:
 - `GOOGLE_CLIENT_ID=YOUR_WEB_OAUTH_CLIENT_ID`
 - `GOOGLE_REDIRECT_URI=https://api.example.com/api/v1/oauth/google/callback`
 - `CLOUDFLARE_ACCOUNT_ID=YOUR_CLOUDFLARE_ACCOUNT_ID`
+- `ENABLE_LIVE_CRAWLER=false` (default; change to `true` only after accepting provider pricing and completing egress/SSRF review)
 
 Set secrets separately with Wrangler; never commit these values:
 
@@ -71,7 +72,7 @@ Cloudflare Browser Run starts each crawl asynchronously; the Dashboard polls its
 
 Workers Free currently allows five crawl jobs per day and up to 100 pages per crawl; WebScope's lower limits apply. Free-plan browser-hour quotas and future billing for `render: false` after its beta can change, so check current Cloudflare limits and pricing before enabling production crawls. See [Cloudflare Browser Run crawl documentation](https://developers.cloudflare.com/browser-run/quick-actions/crawl-endpoint/) and [limits](https://developers.cloudflare.com/browser-run/limits/).
 
-The live crawler is still an optional provider integration, not enabled until the account ID, token permission, and deployment settings are configured. Before public multi-tenant launch, review the provider's egress/SSRF protections, abuse limits, privacy terms and retention behavior. DNS verification does not prove that a site is safe to crawl.
+The live crawler is disabled by default. It requires the explicit `ENABLE_LIVE_CRAWLER=true` opt-in in addition to the account ID, token permission and deployment settings. Keep it false until provider pricing and egress/SSRF protections have been reviewed. Before public multi-tenant launch, review the provider's egress/SSRF protections, abuse limits, privacy terms and retention behavior. DNS verification does not prove that a site is safe to crawl.
 
 ## Google OAuth configuration
 
