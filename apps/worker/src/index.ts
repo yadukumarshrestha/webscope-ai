@@ -1286,6 +1286,57 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/
   });
 });
 
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/trends", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const trends = await db.prepare(
+    `SELECT r.id, r.start_date, r.end_date, r.created_at, r.row_count,
+            SUM(p.clicks) AS clicks,
+            SUM(p.impressions) AS impressions,
+            CASE WHEN SUM(p.impressions) > 0
+              THEN SUM(p.clicks) * 1.0 / SUM(p.impressions) ELSE 0 END AS ctr,
+            CASE WHEN SUM(p.impressions) > 0
+              THEN SUM(p.position * p.impressions) / SUM(p.impressions) ELSE 0 END AS average_position
+     FROM gsc_sync_runs r
+     LEFT JOIN gsc_performance_rows p ON p.sync_run_id = r.id
+     WHERE r.workspace_id = ? AND r.site_id = ?
+       AND r.dimension = 'query' AND r.status = 'completed'
+     GROUP BY r.id
+     ORDER BY r.created_at DESC
+     LIMIT 12`
+  ).bind(workspaceId, siteId).all<{
+    id: string; start_date: string; end_date: string; created_at: string; row_count: number;
+    clicks: number | null; impressions: number | null; ctr: number | null; average_position: number | null;
+  }>();
+
+  const points = (trends.results ?? []).reverse().map((item) => ({
+    sync_run_id: item.id,
+    start_date: item.start_date,
+    end_date: item.end_date,
+    captured_at: item.created_at,
+    row_count: item.row_count,
+    clicks: item.clicks ?? 0,
+    impressions: item.impressions ?? 0,
+    ctr: item.ctr ?? 0,
+    average_position: item.average_position ?? 0,
+    metrics_scope: "saved_query_rows_only"
+  }));
+  return c.json({
+    source: "Google Search Console API",
+    measurement: "saved_report_snapshots",
+    note: "Each point covers the saved query rows only, not all Search Console traffic. Snapshot date ranges may overlap.",
+    points
+  });
+});
+
 app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs", async (c) => {
   const db = getDatabase(c)!;
   const identity = c.get("identity");
@@ -2086,6 +2137,139 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords", async (c) => 
     "SELECT id, keyword_text, language, search_intent, source_type, notes, collected_at FROM keyword_observations WHERE project_id = ? AND keyword_normalized = ?"
   ).bind(project.id, normalized).first();
   return c.json({ keyword: saved, intent_basis: requestedIntent && intents.includes(requestedIntent) ? "user_selected" : "heuristic_suggestion", search_volume: null }, 201);
+});
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords/import-from-gsc", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your role cannot import keyword research." }, 403);
+  }
+
+  const body = await readJson(c);
+  const syncRunId = typeof body?.sync_run_id === "string" ? body.sync_run_id : "";
+  const run = await db.prepare(
+    `SELECT id, dimension, row_count, start_date, end_date
+     FROM gsc_sync_runs
+     WHERE id = ? AND workspace_id = ? AND site_id = ? AND status = 'completed'
+     LIMIT 1`
+  ).bind(syncRunId, workspaceId, siteId).first<{
+    id: string; dimension: string; row_count: number; start_date: string; end_date: string;
+  }>();
+  if (!run || run.dimension !== "query") {
+    return c.json({ error: "gsc_snapshot_not_found", message: "Choose a completed Search Console query snapshot for this website." }, 404);
+  }
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ?")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const rows = await db.prepare(
+    `SELECT keys_json, clicks, impressions, ctr, position
+     FROM gsc_performance_rows WHERE sync_run_id = ? ORDER BY impressions DESC LIMIT 1000`
+  ).bind(syncRunId).all<{
+    keys_json: string; clicks: number; impressions: number; ctr: number; position: number;
+  }>();
+
+  let project = await db.prepare(
+    "SELECT id FROM keyword_projects WHERE workspace_id = ? AND site_id = ? AND name = 'Primary keyword set' LIMIT 1"
+  ).bind(workspaceId, siteId).first<{ id: string }>();
+  if (!project) {
+    const id = crypto.randomUUID();
+    await db.prepare(
+      "INSERT OR IGNORE INTO keyword_projects (id, workspace_id, site_id, name, language, created_by) VALUES (?, ?, ?, 'Primary keyword set', 'en', ?)"
+    ).bind(id, workspaceId, siteId, identity.id).run();
+    project = await db.prepare(
+      "SELECT id FROM keyword_projects WHERE workspace_id = ? AND site_id = ? AND name = 'Primary keyword set' LIMIT 1"
+    ).bind(workspaceId, siteId).first<{ id: string }>();
+  }
+  if (!project) return c.json({ error: "keyword_project_unavailable", message: "The keyword project could not be created." }, 500);
+
+  const imported: Array<{ keyword: string; clicks: number; impressions: number; position: number }> = [];
+  const statements: D1PreparedStatement[] = [];
+  for (const row of rows.results ?? []) {
+    let keys: unknown;
+    try { keys = JSON.parse(row.keys_json); } catch { continue; }
+    const query = Array.isArray(keys) && typeof keys[0] === "string" ? keys[0].trim() : "";
+    if (query.length < 2 || query.length > 160) continue;
+    const normalized = query.toLocaleLowerCase().replace(/\s+/g, " ");
+    const keywordId = crypto.randomUUID();
+    const intent = classifyKeywordIntent(query);
+    statements.push(db.prepare(
+      `INSERT INTO keyword_observations
+        (id, project_id, keyword_text, keyword_normalized, language, search_intent,
+         source_type, source_ref, notes, collected_by)
+       VALUES (?, ?, ?, ?, 'und', ?, 'search_console', ?, ?, ?)
+       ON CONFLICT(project_id, keyword_normalized) DO UPDATE SET
+         source_ref = CASE WHEN keyword_observations.source_type = 'search_console'
+           THEN excluded.source_ref ELSE keyword_observations.source_ref END,
+         collected_at = CASE WHEN keyword_observations.source_type = 'search_console'
+           THEN datetime('now') ELSE keyword_observations.collected_at END`
+    ).bind(
+      keywordId, project.id, query, normalized, intent, syncRunId,
+      "Imported from Google Search Console query snapshot; language not inferred.",
+      identity.id
+    ));
+    const saved = await db.prepare(
+      "SELECT id FROM keyword_observations WHERE project_id = ? AND keyword_normalized = ? LIMIT 1"
+    ).bind(project.id, normalized).first<{ id: string }>();
+    // If the observation is new, its generated ID is known; for an existing manual keyword, retain the manual source row.
+    const observationId = saved?.id ?? keywordId;
+    statements.push(db.prepare(
+      `INSERT INTO keyword_gsc_metrics
+        (id, workspace_id, site_id, keyword_observation_id, sync_run_id, clicks, impressions, ctr, average_position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(keyword_observation_id, sync_run_id) DO UPDATE SET
+         clicks = excluded.clicks, impressions = excluded.impressions,
+         ctr = excluded.ctr, average_position = excluded.average_position,
+         collected_at = datetime('now')`
+    ).bind(
+      crypto.randomUUID(), workspaceId, siteId, observationId, syncRunId,
+      row.clicks ?? 0, row.impressions ?? 0, row.ctr ?? 0, row.position ?? 0
+    ));
+    imported.push({ keyword: query, clicks: row.clicks ?? 0, impressions: row.impressions ?? 0, position: row.position ?? 0 });
+  }
+
+  // Insert batches stay below D1's per-batch statement limit.
+  for (let offset = 0; offset < statements.length; offset += 80) {
+    await db.batch(statements.slice(offset, offset + 80));
+  }
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "keyword.gsc_snapshot_imported", "gsc_sync_run", syncRunId, { imported_count: imported.length });
+  return c.json({
+    imported_count: imported.length,
+    snapshot: { id: run.id, start_date: run.start_date, end_date: run.end_date },
+    keywords: imported,
+    data_basis: "Google Search Console query rows from the selected saved snapshot",
+    search_volume: "not_provided_by_this_import"
+  }, 201);
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords/performance", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  const rows = await db.prepare(
+    `SELECT ko.id, ko.keyword_text, ko.language, ko.search_intent,
+            km.clicks, km.impressions, km.ctr, km.average_position,
+            r.start_date, r.end_date, r.created_at AS snapshot_created_at
+     FROM keyword_gsc_metrics km
+     INNER JOIN keyword_observations ko ON ko.id = km.keyword_observation_id
+     INNER JOIN gsc_sync_runs r ON r.id = km.sync_run_id
+     WHERE km.workspace_id = ? AND km.site_id = ?
+     ORDER BY km.impressions DESC LIMIT 500`
+  ).bind(workspaceId, siteId).all();
+  return c.json({
+    keywords: rows.results ?? [],
+    metric_source: "Google Search Console saved query snapshots",
+    search_volume: "not_available"
+  });
 });
 
 app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/competitors", async (c) => {
