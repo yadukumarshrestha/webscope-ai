@@ -49,6 +49,7 @@ See [Authentication and Workspaces](docs/AUTHENTICATION-AND-WORKSPACES.md), [Goo
 Implemented in the repository:
 - Initial multi-site dashboard and API foundation.
 - Deterministic HTML snapshot SEO analyzer and automated test cases.
+- Browser-only local HTML audit panel for manual snapshots; HTML files are never uploaded.
 - Cloudflare Access JWT verification for protected API routes.
 - Verified user identity synchronization and workspace membership enforcement.
 - Workspace create/list/detail APIs; workspace-scoped website registration and listing.
@@ -59,7 +60,7 @@ Implemented in the repository:
 - Search Console property listing/selection, on-demand Search Analytics queries and saved report snapshots.
 - GSC sync history with 5-minute cooldown, four-run daily cap, 1,000-row snapshot limit and 90-day retention.
 - Dashboard static export configuration for Cloudflare Pages; API remains a separate Worker.
-- Dashboard property picker and basic query report table.
+- Dashboard property picker, saved query reports and local HTML snapshot audit panel.
 - CI workflow applies all local D1 migrations, runs tests, typechecks workspaces, builds the dashboard and verifies the Pages export artifact.
 
 Not implemented or not verified yet:
