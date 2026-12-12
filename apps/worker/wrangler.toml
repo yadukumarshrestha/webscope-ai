@@ -7,7 +7,8 @@ workers_dev = true
 APP_ENV = "development"
 # Set DASHBOARD_ORIGIN to the exact deployed dashboard origin.
 # Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD from the Cloudflare Access application.
-# Set DASHBOARD_ORIGIN, GOOGLE_CLIENT_ID, GOOGLE_REDIRECT_URI and CLOUDFLARE_ACCOUNT_ID as Worker variables.
+# Set DASHBOARD_ORIGIN, GOOGLE_CLIENT_ID, GOOGLE_REDIRECT_URI, CLOUDFLARE_ACCOUNT_ID and ENABLE_LIVE_CRAWLER as Worker variables.
+# Keep ENABLE_LIVE_CRAWLER = "false" until provider pricing/egress review is accepted.
 # Store GOOGLE_CLIENT_SECRET, TOKEN_ENCRYPTION_KEY and BROWSER_RUN_API_TOKEN with wrangler secret put <NAME>.
 
 [[d1_databases]]
