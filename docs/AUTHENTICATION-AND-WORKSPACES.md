@@ -11,7 +11,7 @@ Configure these Worker variables:
 - `DASHBOARD_ORIGIN`: exact dashboard origin, for example `https://app.example.com`.
 - `APP_ENV`: set to `production` for production.
 
-Protect the dashboard and API hostname with Cloudflare Access, configure an identity provider and require MFA where available. The Access application policy should allow only intended users. Never put service tokens or API secrets in the repository. Store sensitive credentials as Worker secrets, not `vars`.
+For local Wrangler configuration, copy `apps/worker/.dev.vars.example` to `apps/worker/.dev.vars`. For deployment, set non-secret values as Worker variables in the Cloudflare dashboard or Wrangler configuration. Protect both the dashboard hostname and API hostname with Cloudflare Access, configure an identity provider and require MFA where available. The Access application policy should allow only intended users. Never put service tokens or API secrets in the repository. Store sensitive credentials as Worker secrets, not `vars`.
 
 When Access configuration is missing, protected routes return `503` (fail closed). Invalid or missing assertions return `401`. The public health endpoint exposes service health only and does not expose user or workspace data.
 
@@ -43,6 +43,7 @@ Replace the placeholder D1 database ID in `apps/worker/wrangler.toml` before rem
 
 - Cloudflare Access handles interactive sign-in and session lifecycle; this API validates the JWT at every protected request.
 - CORS allows only the configured dashboard origin (or localhost development origins when not in production). Mutating browser requests with a disallowed Origin are rejected.
+- Request JSON bodies are limited to 16 KiB.
 - No CMS credentials are collected. No website, CMS or customer database writes are performed.
 - Workspace membership is checked before each workspace/site read or site registration.
 - This milestone does not yet include invitations, role-management endpoints, per-user rate limits, audit logging, or account deletion.
