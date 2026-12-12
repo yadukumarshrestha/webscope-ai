@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, AlertCircle, CheckCircle2, ExternalLink, LoaderCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, AlertCircle, CheckCircle2, ExternalLink, FileText, LoaderCircle, RefreshCw, ShieldCheck } from "lucide-react";
 
 type Site = {
   id: string;
@@ -76,6 +76,9 @@ export function CrawlPanel({ workspaceId, site, canManage }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [linkSummary, setLinkSummary] = useState<{ link_count: number; unique_targets: number; source_pages: number; nofollow_count: number } | null>(null);
+  const [internalLinks, setInternalLinks] = useState<Array<{ source_url: string; target_url: string; anchor_text: string | null; rel_nofollow: number }>>([]);
+  const [linksLoading, setLinksLoading] = useState(false);
 
   const base = `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/sites/${encodeURIComponent(site.id)}/crawls`;
 
@@ -118,12 +121,60 @@ export function CrawlPanel({ workspaceId, site, canManage }: Props) {
     }
   };
 
+  const loadInternalLinks = async (runId: string) => {
+    setLinksLoading(true);
+    setError("");
+    try {
+      const result = await api<{
+        summary: { link_count: number; unique_targets: number; source_pages: number; nofollow_count: number };
+        links: Array<{ source_url: string; target_url: string; anchor_text: string | null; rel_nofollow: number }>;
+      }>(`${base}/${encodeURIComponent(runId)}/links`);
+      setLinkSummary(result.summary);
+      setInternalLinks(result.links);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load internal links.");
+    } finally {
+      setLinksLoading(false);
+    }
+  };
+
+  const downloadCsv = async (runId: string) => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`${API_BASE}${base}/${encodeURIComponent(runId)}/export.csv`, {
+        credentials: "include",
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        let message = `CSV export failed (${response.status})`;
+        try { const body = await response.json() as { message?: string }; message = body.message || message; } catch {}
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = `webscope-audit-${runId}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+      setNotice("Audit CSV downloaded.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not download the audit report.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const refreshRun = async (runId: string) => {
     setLoading(true);
     setError("");
     try {
       const result = await api<CrawlDetail>(`${base}/${encodeURIComponent(runId)}`);
       setDetail(result);
+      if (result.audit_run.status === "completed") await loadInternalLinks(runId);
       const history = await api<{ crawls: CrawlRun[] }>(base);
       setRuns(history.crawls);
       setNotice(result.audit_run.status === "completed"
@@ -193,6 +244,29 @@ export function CrawlPanel({ workspaceId, site, canManage }: Props) {
               <div><strong>{issue.title}</strong><small>{issue.rule_id} · {issue.recommendation}</small></div>
             </div>
           ))}
+          {terminal && (
+            <div className="crawl-export-row">
+              <button className="outline-button" disabled={loading} onClick={() => void downloadCsv(detail.audit_run.id)}>
+                <FileText size={12}/> Download CSV report
+              </button>
+              <button className="text-link" disabled={linksLoading} onClick={() => void loadInternalLinks(detail.audit_run.id)}>
+                {linksLoading ? <LoaderCircle className="spin" size={12}/> : <ExternalLink size={12}/>} {linkSummary ? "Refresh link graph" : "Load internal link graph"}
+              </button>
+            </div>
+          )}
+          {linkSummary && (
+            <div className="crawl-link-summary">
+              <strong>Internal link graph</strong>
+              <span>{linkSummary.link_count} links · {linkSummary.unique_targets} unique target URLs · {linkSummary.source_pages} source pages · {linkSummary.nofollow_count} nofollow</span>
+              {internalLinks.slice(0, 15).map((link, index) => (
+                <div className="crawl-link-row" key={`${link.source_url}-${link.target_url}-${index}`}>
+                  <span><small>From</small>{link.source_url}</span>
+                  <span><small>To</small>{link.target_url}{link.anchor_text ? ` · ${link.anchor_text}` : ""}{link.rel_nofollow ? " · nofollow" : ""}</span>
+                </div>
+              ))}
+              <small className="site-muted">Same-host links extracted from returned HTML only; this is not a complete graph if the crawl hit its page limit.</small>
+            </div>
+          )}
           {!terminal && (
             <button className="text-link" disabled={loading} onClick={() => void refreshRun(detail.audit_run.id)}>
               Check crawl progress
