@@ -911,29 +911,32 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
     "DELETE FROM gsc_sync_runs WHERE site_id = ? AND created_at < datetime('now', '-90 days')"
   ).bind(siteId).run();
 
-  const recentRun = await db.prepare(
-    `SELECT id FROM gsc_sync_runs
-     WHERE site_id = ? AND created_at >= datetime('now', '-5 minutes')
-     LIMIT 1`
-  ).bind(siteId).first<{ id: string }>();
-  if (recentRun) {
-    return c.json({ error: "gsc_sync_rate_limited", message: "A Search Console sync already ran for this website in the last five minutes. Retry later." }, 429);
-  }
-
-  const dailyRuns = await db.prepare(
-    `SELECT COUNT(*) AS count FROM gsc_sync_runs
-     WHERE site_id = ? AND created_at >= datetime('now', '-1 day')`
-  ).bind(siteId).first<{ count: number }>();
-  if ((dailyRuns?.count ?? 0) >= 4) {
-    return c.json({ error: "gsc_daily_quota_reached", message: "This website has reached the WebScope limit of four Search Console syncs in 24 hours." }, 429);
-  }
-
   const syncRunId = crypto.randomUUID();
-  await db.prepare(
+  // Reserve the run atomically so concurrent requests cannot bypass per-site quotas.
+  const insertedRun = await db.prepare(
     `INSERT INTO gsc_sync_runs
       (id, workspace_id, site_id, requested_by, property_url, dimension, start_date, end_date, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running')`
-  ).bind(syncRunId, workspaceId, siteId, identity.id, propertyUrl, dimension, startDate, endDate).run();
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'running'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM gsc_sync_runs
+       WHERE site_id = ? AND created_at >= datetime('now', '-5 minutes')
+     )
+     AND (
+       SELECT COUNT(*) FROM gsc_sync_runs
+       WHERE site_id = ? AND created_at >= datetime('now', '-1 day')
+     ) < 4
+     RETURNING id`
+  ).bind(
+    syncRunId, workspaceId, siteId, identity.id, propertyUrl, dimension, startDate, endDate,
+    siteId, siteId
+  ).first<{ id: string }>();
+
+  if (!insertedRun) {
+    return c.json({
+      error: "gsc_sync_rate_limited",
+      message: "This website has reached its sync cooldown or daily limit. Try again later."
+    }, 429);
+  }
 
   try {
     const endpoint = new URL(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(propertyUrl)}/searchAnalytics/query`);
