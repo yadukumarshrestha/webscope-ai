@@ -784,6 +784,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verification-token", asy
   const site = await db.prepare("SELECT hostname FROM sites WHERE id = ? AND workspace_id = ?")
     .bind(siteId, workspaceId).first<{ hostname: string }>();
   if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "site.verification_challenge_created", "site", siteId, { hostname: site.hostname });
   return c.json({
     verification_method: "dns_txt",
     verification_token: token,
@@ -847,6 +848,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verify", async (c) => {
 
   if (!update.success) return c.json({ error: "verification_save_failed", message: "The DNS record matched but the verification status could not be saved." }, 500);
   if (!update.meta.changes) return c.json({ error: "verification_conflict", message: "The verification token changed while DNS was being checked. Refresh and try again." }, 409);
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "site.ownership_verified", "site", siteId, { method: "dns_txt" });
   return c.json({ verified: true, verified_at: new Date().toISOString(), method: "dns_txt" });
 });
 
@@ -1064,6 +1066,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/property", async (c)
   await db.prepare(
     "UPDATE integrations SET external_account_ref = ?, status = 'connected' WHERE id = ?"
   ).bind(selected.siteUrl, token.integration.id).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "gsc.property_selected", "site", siteId, { property: selected.siteUrl });
   return c.json({ selected_property: selected.siteUrl, permission_level: selected.permissionLevel });
 });
 
@@ -1207,6 +1210,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync", async (c) => 
         "UPDATE integrations SET last_synced_at = datetime('now') WHERE id = ?"
       ).bind(token.integration.id)
     ]);
+    await writeSecurityAuditEvent(db, workspaceId, identity.id, "gsc.snapshot_created", "gsc_sync_run", syncRunId, { dimension, row_count: rows.length, start_date: startDate, end_date: endDate });
 
     return c.json({
       sync_run: {
@@ -1629,6 +1633,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls", async (c) => {
     await db.prepare(
       "UPDATE audit_runs SET status = 'running', provider_job_id = ? WHERE id = ? AND workspace_id = ?"
     ).bind(providerJobId, auditRunId, workspaceId).run();
+    await writeSecurityAuditEvent(db, workspaceId, identity.id, "crawl.started", "audit_run", auditRunId, { page_limit: pageLimit, source });
 
     return c.json({
       audit_run: {
@@ -2136,6 +2141,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/keywords", async (c) => 
   const saved = await db.prepare(
     "SELECT id, keyword_text, language, search_intent, source_type, notes, collected_at FROM keyword_observations WHERE project_id = ? AND keyword_normalized = ?"
   ).bind(project.id, normalized).first();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "keyword.created", "keyword_observation", String((saved as { id?: string } | null)?.id ?? ""), { source_type: "manual" });
   return c.json({ keyword: saved, intent_basis: requestedIntent && intents.includes(requestedIntent) ? "user_selected" : "heuristic_suggestion", search_volume: null }, 201);
 });
 
@@ -2333,6 +2339,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/competitors", async (c) 
   const saved = await db.prepare(
     "SELECT id, hostname, canonical_url, label, created_at FROM competitors WHERE site_id = ? AND hostname = ?"
   ).bind(siteId, hostname).first();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "competitor.registered", "competitor", String((saved as { id?: string } | null)?.id ?? ""), { hostname });
   return c.json({ competitor: saved, research_type: "public_domain_only" }, 201);
 });
 
@@ -2452,6 +2459,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/visibility-observations"
        cited_domains_json, evidence_url, observation_method, checked_by, prompt_set_id, prompt_item_id)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)`
   ).bind(id, workspaceId, siteId, platform, prompt, resultStatus, excerpt, JSON.stringify(citedDomains), evidenceUrl, identity.id, promptSetId, promptItemId).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "visibility.observation_created", "visibility_observation", id, { platform, result_status: resultStatus, prompt_set_id: promptSetId });
   return c.json({
     observation: { id, platform, prompt, result_status: resultStatus, answer_excerpt: excerpt, cited_domains: citedDomains, evidence_url: evidenceUrl },
     observation_label: "manual_sample",
@@ -2524,6 +2532,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations", async 
      VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`
   ).bind(id, workspaceId, siteId, typeof body?.source_type === "string" ? body.source_type.slice(0, 60) : "manual",
     category, priority, title, JSON.stringify(evidence), recommendation, identity.id).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "recommendation.created", "recommendation", id, { category, priority });
   return c.json({ recommendation: { id, title, category, priority, status: "draft", recommendation } }, 201);
 });
 
@@ -2544,6 +2553,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations/:recomme
   await db.prepare(
     "INSERT INTO approval_events (id, recommendation_id, workspace_id, actor_user_id, decision) VALUES (?, ?, ?, ?, 'submitted')"
   ).bind(crypto.randomUUID(), recommendationId, workspaceId, identity.id).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "recommendation.submitted", "recommendation", recommendationId);
   return c.json({ status: "pending_approval" });
 });
 
@@ -2568,6 +2578,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/recommendations/:recomme
   await db.prepare(
     "INSERT INTO approval_events (id, recommendation_id, workspace_id, actor_user_id, decision, comment) VALUES (?, ?, ?, ?, ?, ?)"
   ).bind(crypto.randomUUID(), recommendationId, workspaceId, identity.id, decision, comment).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, `recommendation.${decision}`, "recommendation", recommendationId, { comment: !!comment });
   return c.json({ status: decision, applies_to_live_website: false });
 });
 
@@ -2607,6 +2618,7 @@ app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/agents/:agentKey/run", a
   await db.prepare(
     "INSERT INTO agent_runs (id, workspace_id, site_id, agent_key, status, created_by, started_at) VALUES (?, ?, ?, ?, 'running', ?, datetime('now'))"
   ).bind(runId, workspaceId, siteId, agentKey, identity.id).run();
+  await writeSecurityAuditEvent(db, workspaceId, identity.id, "agent.run_started", "agent_run", runId, { agent_key: agentKey });
 
   try {
     let output: Record<string, unknown> = {};
