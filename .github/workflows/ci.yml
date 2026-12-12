@@ -33,3 +33,5 @@ jobs:
         run: pnpm typecheck
       - name: Build dashboard
         run: pnpm build
+      - name: Verify Cloudflare Pages export
+        run: test -s apps/dashboard/out/index.html
