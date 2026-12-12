@@ -5,11 +5,17 @@
 - Add keywords manually per website and workspace.
 - Save language, notes, source type and a heuristic search-intent label.
 - Search volume and difficulty remain null/not available unless a separately configured data provider supplies verified measurements.
+- Saved Google Search Console query snapshots can be imported into the Keyword Lab. The import stores clicks, impressions, CTR and average position linked to the source snapshot.
+- Imported query language is stored as `und` because the GSC query report does not reliably establish the query language. The importer never guesses language.
+- The Dashboard can show saved query-snapshot trend points. They summarize returned query rows only; snapshots can overlap and are not full-property totals.
 - The intent classifier is a heuristic; it is not a measured SERP intent result.
 
 API:
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/keywords`
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/keywords`
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/keywords/import-from-gsc`
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/keywords/performance`
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/trends`
 
 ## Public competitor registry
 
@@ -21,7 +27,15 @@ API:
 
 Automated competitor crawling, ranking comparisons, backlink intelligence and content-gap analysis remain future modules.
 
-## GEO / AEO observations
+## GEO / AEO prompt sets and observations
+
+The Dashboard can create reusable prompt sets in English, Nepali and Hindi. The default prompt packs are fixed, repeatable research protocols with locale metadata. Users select a prompt, run it manually on the intended answer-engine platform and record the observed result against that prompt-set item.
+
+Prompt sets do not automatically query ChatGPT, Perplexity, Gemini or Google AI Overviews. They are not global rank tracking.
+
+API:
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/visibility-prompt-sets`
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/visibility-prompt-sets`
 
 Users can record a prompt, the answer-engine platform, whether the target brand/site was observed, not observed or not tested, an optional excerpt and an optional HTTPS evidence URL. Each entry is marked as a manual sample. A sample does not establish a global ranking, a universal answer-engine visibility score, or an objective share-of-voice metric.
 
@@ -42,6 +56,10 @@ API:
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/recommendations/:recommendationId/review`
 
 Approval only records a decision inside WebScope. It does not write to a CMS, website, Admin panel, customer database, DNS or production deployment. Applying a patch remains a separate manual operation outside this release.
+
+## Local answer-readiness evidence
+
+The local HTML audit also runs a deterministic answer-readiness evidence assessment. It identifies title/summary/heading signals and typed JSON-LD entity, author/date, organization/person, Q&A structure and HTTPS `sameAs` evidence. Its measurement label is `page_snapshot_evidence_only`. It does not predict citation probability, answer-engine ranking or search visibility.
 
 ## Ten evidence-agent modules
 
@@ -73,4 +91,4 @@ Workspace limit: maximum 40 agent runs in a rolling 24-hour period. The current 
 - Add public competitor crawl comparison with separate explicit opt-in and provider quotas.
 - Implement a tested region/language/prompt sampling protocol for GEO/AEO and preserve screenshots/evidence URLs where lawful.
 - Add actual Google URL Inspection API reads before measuring page indexing state.
-- Add per-user and workspace-wide quotas, immutable audit logs, invitations, export/deletion, broader retention and an independent security assessment.
+- Add global per-user/workspace abuse quotas, account export/deletion, broader retention and an independent security assessment. Workspace invitations and the append-only audit event foundation are implemented.
