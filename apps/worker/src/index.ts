@@ -343,9 +343,12 @@ export function isRelatedSearchConsoleProperty(siteHostname: string, propertyUrl
   const propertyHostname = getSearchConsolePropertyHostname(propertyUrl);
   const site = siteHostname.toLowerCase().replace(/\\.$/, "");
   if (!propertyHostname || !site) return false;
-  return propertyHostname === site ||
-    propertyHostname.endsWith(`.${site}`) ||
-    site.endsWith(`.${propertyHostname}`);
+  // URL-prefix properties must match the registered host exactly. A domain
+  // property may cover the registered host or one of its subdomains.
+  if (propertyUrl.startsWith("sc-domain:")) {
+    return propertyHostname === site || site.endsWith(`.${propertyHostname}`);
+  }
+  return propertyHostname === site;
 }
 
 async function listGoogleSearchConsoleProperties(accessToken: string): Promise<GscProperty[] | null> {
