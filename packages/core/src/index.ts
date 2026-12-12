@@ -202,8 +202,8 @@ export function analyzeAnswerReadiness(input: HtmlAuditInput): AnswerReadinessRe
   const html = input.html;
   const title = textContent(html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] ?? "");
   const metas = [...html.matchAll(/<meta\b[^>]*>/gi)].map(([tag]) => tag);
-  const description = metas.find(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "description");
-  const descriptionText = description ? firstAttribute(description[0], "content")?.trim() ?? "" : "";
+  const description = metas.find((tag) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "description");
+  const descriptionText = description ? firstAttribute(description, "content")?.trim() ?? "" : "";
   const h1Count = countMatches(html, /<h1\b[^>]*>/gi);
   const canonicalTag = [...html.matchAll(/<link\b[^>]*>/gi)].map(([tag]) => tag).find((tag) =>
     (firstAttribute(tag, "rel") ?? "").toLowerCase().split(/\s+/).includes("canonical")
