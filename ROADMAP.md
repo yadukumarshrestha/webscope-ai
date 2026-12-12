@@ -23,6 +23,7 @@
 - [x] Search Console property discovery and explicit property selection.
 - [x] On-demand Search Analytics query endpoint (query/page/country/device/date).
 - [ ] Production OAuth consent configuration and end-to-end verification.
+- [ ] Dashboard Pages static export and Worker deployment; configuration guide added.
 - [ ] Persisted daily sync, trend visualizations, quota controls and last-sync monitoring.
 - [ ] URL Inspection read API and sitemap visibility reports.
 
