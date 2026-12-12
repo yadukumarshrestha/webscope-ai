@@ -112,6 +112,8 @@ export function CrawlPanel({ workspaceId, site, canManage }: Props) {
         body: JSON.stringify({ page_limit: 5, source: "all" })
       });
       setDetail({ audit_run: result.audit_run });
+      setLinkSummary(null);
+      setInternalLinks([]);
       setNotice("Audit job queued. Refresh results to check progress.");
       await loadHistory();
     } catch (cause) {
@@ -174,6 +176,8 @@ export function CrawlPanel({ workspaceId, site, canManage }: Props) {
     try {
       const result = await api<CrawlDetail>(`${base}/${encodeURIComponent(runId)}`);
       setDetail(result);
+      setLinkSummary(null);
+      setInternalLinks([]);
       if (result.audit_run.status === "completed") await loadInternalLinks(runId);
       const history = await api<{ crawls: CrawlRun[] }>(base);
       setRuns(history.crawls);
@@ -244,7 +248,7 @@ export function CrawlPanel({ workspaceId, site, canManage }: Props) {
               <div><strong>{issue.title}</strong><small>{issue.rule_id} · {issue.recommendation}</small></div>
             </div>
           ))}
-          {terminal && (
+          {detail.audit_run.status === "completed" && (
             <div className="crawl-export-row">
               <button className="outline-button" disabled={loading} onClick={() => void downloadCsv(detail.audit_run.id)}>
                 <FileText size={12}/> Download CSV report
