@@ -154,6 +154,116 @@ export function analyzeHtmlSnapshot(input: HtmlAuditInput): AuditFinding[] {
   return findings;
 }
 
+export interface AnswerReadinessSignal {
+  key: string;
+  label: string;
+  status: "observed" | "not_observed" | "not_tested";
+  evidence: string;
+  interpretation: string;
+}
+
+export interface AnswerReadinessResult {
+  measurement: "page_snapshot_evidence_only";
+  signals: AnswerReadinessSignal[];
+  structured_types: string[];
+  named_entities: string[];
+  canonical_url: string | null;
+}
+
+function collectJsonLdObjects(value: unknown, output: Record<string, unknown>[], depth = 0): void {
+  if (depth > 8 || output.length >= 100) return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonLdObjects(item, output, depth + 1);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  output.push(record);
+  if (Array.isArray(record["@graph"])) collectJsonLdObjects(record["@graph"], output, depth + 1);
+  if (record.mainEntity && typeof record.mainEntity === "object") collectJsonLdObjects(record.mainEntity, output, depth + 1);
+  if (record.author && typeof record.author === "object") collectJsonLdObjects(record.author, output, depth + 1);
+  if (record.publisher && typeof record.publisher === "object") collectJsonLdObjects(record.publisher, output, depth + 1);
+}
+
+function normalizeSchemaTypes(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : [value];
+  return values.filter((item): item is string => typeof item === "string").map((item) => item.split("/").pop()?.split("#").pop() ?? item);
+}
+
+/**
+ * Deterministic answer-readiness evidence checks for a supplied HTML snapshot.
+ * This is not an answer-engine ranking, citation prediction or rich-result validator.
+ */
+export function analyzeAnswerReadiness(input: HtmlAuditInput): AnswerReadinessResult {
+  if (new TextEncoder().encode(input.html).byteLength > MAX_HTML_BYTES) {
+    throw new Error("HTML snapshot exceeds the 512 KiB analysis limit.");
+  }
+
+  const html = input.html;
+  const title = textContent(html.match(/<title\\b[^>]*>([\\s\\S]*?)<\\/title\\s*>/i)?.[1] ?? "");
+  const metas = [...html.matchAll(/<meta\\b[^>]*>/gi)].map(([tag]) => tag);
+  const description = metas.find(([tag]) => (firstAttribute(tag, "name") ?? "").toLowerCase() === "description");
+  const descriptionText = description ? firstAttribute(description[0], "content")?.trim() ?? "" : "";
+  const h1Count = countMatches(html, /<h1\\b[^>]*>/gi);
+  const canonicalTag = [...html.matchAll(/<link\\b[^>]*>/gi)].map(([tag]) => tag).find((tag) =>
+    (firstAttribute(tag, "rel") ?? "").toLowerCase().split(/\\s+/).includes("canonical")
+  );
+  const canonicalUrl = canonicalTag ? firstAttribute(canonicalTag, "href") ?? null : null;
+
+  const scripts = [...html.matchAll(/<script\\b[^>]*type\\s*=\\s*(?:"application\\/ld\\+json"|'application\\/ld\\+json')[^>]*>([\\s\\S]*?)<\\/script\\s*>/gi)];
+  const objects: Record<string, unknown>[] = [];
+  for (const script of scripts.slice(0, 20)) {
+    try { collectJsonLdObjects(JSON.parse(script[1].trim()), objects); } catch { /* invalid JSON-LD is reported by the technical audit */ }
+  }
+
+  const types = [...new Set(objects.flatMap((item) => normalizeSchemaTypes(item["@type"])))].sort();
+  const allNames = objects.flatMap((item) => {
+    const candidate = typeof item.name === "string" ? item.name : typeof item.headline === "string" ? item.headline : "";
+    return candidate.trim() ? [candidate.trim().slice(0, 160)] : [];
+  });
+  const namedEntities = [...new Set(allNames)].slice(0, 20);
+  const hasArticle = types.some((type) => ["Article", "NewsArticle", "BlogPosting", "Report", "ScholarlyArticle"].includes(type));
+  const hasOrganization = types.some((type) => ["Organization", "LocalBusiness", "Corporation", "EducationalOrganization", "GovernmentOrganization"].includes(type));
+  const hasPerson = types.includes("Person");
+  const hasAnswerType = types.some((type) => ["FAQPage", "QAPage", "HowTo"].includes(type));
+  const hasAuthor = objects.some((item) => {
+    const author = item.author;
+    return (typeof author === "string" && author.trim().length > 0) ||
+      (!!author && typeof author === "object" && !Array.isArray(author) && typeof (author as Record<string, unknown>).name === "string");
+  });
+  const hasDate = objects.some((item) => typeof item.datePublished === "string" && /^\\d{4}-\\d{2}-\\d{2}/.test(item.datePublished));
+  const sameAsCount = objects.reduce((sum, item) => {
+    const values = Array.isArray(item.sameAs) ? item.sameAs : typeof item.sameAs === "string" ? [item.sameAs] : [];
+    return sum + values.filter((value) => typeof value === "string" && /^https:\\/\\//i.test(value)).length;
+  }, 0);
+
+  const signal = (
+    key: string, label: string, observed: boolean, evidence: string, interpretation: string
+  ): AnswerReadinessSignal => ({
+    key, label, status: observed ? "observed" : "not_observed", evidence, interpretation
+  });
+
+  const signals: AnswerReadinessSignal[] = [
+    signal("page_title", "Descriptive page title", title.length >= 10, title ? `Title length: ${title.length} characters` : "No title element found", "A specific title helps identify the page topic; length alone does not determine visibility."),
+    signal("page_description", "Page summary", descriptionText.length >= 40, descriptionText ? `Description length: ${descriptionText.length} characters` : "No meta description found", "A concise summary supplies context, but answer engines may use other page content."),
+    signal("primary_heading", "Primary page heading", h1Count > 0, `${h1Count} H1 heading(s) detected`, "A clear heading helps readers and parsers understand the page subject."),
+    signal("typed_entity", "Typed structured entity", types.length > 0, types.length ? types.join(", ") : "No valid typed JSON-LD entity parsed", "Structured data can describe entities when it accurately matches visible page content."),
+    signal("article_attribution", "Article author and publication date", hasArticle && hasAuthor && hasDate, `Article type: ${hasArticle ? "yes" : "no"}; author: ${hasAuthor ? "yes" : "no"}; publication date: ${hasDate ? "yes" : "no"}`, "Author and date details can help establish who published content and when."),
+    signal("organization_entity", "Organization or local business entity", hasOrganization, hasOrganization ? "An organization/business type is present" : "No organization/business type detected", "A truthful organization entity can clarify who operates or publishes the site."),
+    signal("person_entity", "Person entity", hasPerson, hasPerson ? "A Person type is present" : "No Person type detected", "A named person entity can clarify authorship or expertise when it is accurate."),
+    signal("question_answer_structure", "Question-and-answer structure", hasAnswerType, hasAnswerType ? types.filter((type) => ["FAQPage", "QAPage", "HowTo"].includes(type)).join(", ") : "No FAQPage, QAPage or HowTo type detected", "Use question-and-answer formatting only when it reflects useful, visible page content."),
+    signal("entity_linking", "Entity reference links", sameAsCount > 0, `${sameAsCount} HTTPS sameAs link(s) detected`, "Reference links can disambiguate an entity when they point to genuine, authoritative profiles.")
+  ];
+
+  return {
+    measurement: "page_snapshot_evidence_only",
+    signals,
+    structured_types: types,
+    named_entities: namedEntities,
+    canonical_url: canonicalUrl
+  };
+}
+
 /**
  * Syntax-level normalization only. This is NOT sufficient authorization for
  * outbound requests: the crawler must also resolve DNS, reject non-public IPs,
