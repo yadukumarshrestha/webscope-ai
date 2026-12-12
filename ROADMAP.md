@@ -13,10 +13,12 @@
 ## Phase 2 — Technical SEO
 - [x] Deterministic HTML snapshot analyzer: title, description, H1, language, viewport, canonical, image alt, robots directives, JSON-LD and Open Graph.
 - [x] Dashboard local HTML snapshot analysis (browser-only; no file upload).
-- [ ] Secure live crawler with DNS/IP validation at request time and redirect re-validation.
-- [ ] robots.txt and sitemap discovery.
-- [ ] Status-code, internal-link, structured-data and performance checks.
-- [ ] Crawl limits, scheduling, persisted findings and report export.
+- [x] Optional Cloudflare Browser Run crawl adapter for DNS TXT-verified sites (static mode, no external links/subdomains).
+- [x] robots.txt/content-signal-aware crawl job and sitemap/link discovery through the Browser Run provider.
+- [x] Per-origin robots diagnostics, page metadata capture, persisted issues and crawl history.
+- [x] Product crawl limits: 10 pages/job, three jobs per rolling day account-wide, one crawl per site per six hours.
+- [ ] Live end-to-end test against a configured Cloudflare account and independent review of Browser Run egress/SSRF/redirect safeguards.
+- [ ] Internal link graph, performance metrics, structured-data validation against external validators and report export.
 
 ## Phase 3 — Search Console
 - [x] Google OAuth code flow using read-only scope, state and PKCE.
@@ -29,21 +31,28 @@
 - [ ] Cloudflare Pages and Worker production deployment; configuration guide added.
 - [x] Manual report snapshots and last-sync monitoring.
 - [ ] Scheduled daily syncs and trend visualizations across snapshots.
-- [ ] URL Inspection read API and sitemap visibility reports.
+- [x] Google URL Inspection read-only API with indexed-version result history and a 20-inspection/site/day WebScope cap.
+- [ ] Sitemap visibility listing and broader index coverage dashboards.
 
 ## Phase 4 — Research
-- [ ] Keyword discovery adapters with source and quota attribution.
-- [ ] Public competitor comparisons and content gap analysis.
+- [x] Manual keyword library per site with source, language and heuristic search intent.
+- [x] Public competitor hostname registry per site.
+- [ ] Keyword discovery/volume/difficulty provider with source and quota attribution.
+- [ ] Automated public competitor crawling, comparison and content gap analysis.
 
 ## Phase 5 — GEO / AEO / content
-- [ ] Prompt-set based answer-engine observations.
-- [ ] Label sampled, observed, not observed and not tested results.
-- [ ] Structured content, entity and answer-readiness checks.
+- [x] Record manual prompt/platform observations with observed, not observed and not tested states.
+- [x] Preserve optional answer excerpts, citation domains and HTTPS evidence URL.
+- [ ] Reproducible prompt-set sampling across language, locale, account state and observation date.
+- [ ] Structured content, entity and answer-readiness scoring from verifiable page evidence.
 
 ## Phase 6 — Agents and automation
-- [ ] Ten task modules: GSC, technical SEO, keyword, competitor, GEO, AEO, content, indexing, browser research and strategy.
-- [ ] Queue-based execution; agents are tasks, not permanently running services.
-- [ ] Approval center, notifications and scheduled runs.
+- [x] Ten deterministic evidence aggregation task modules: GSC, technical SEO, keyword, competitor, GEO, AEO, content, indexing, browser research and strategy.
+- [x] Persist agent runs, evidence references, run status and a workspace daily run cap.
+- [x] Approval center with draft, submit, approve and reject transitions and event history.
+- [ ] Durable async queue, cancellation, retries and schedule triggers for agent tasks.
+- [ ] Optional LLM/model router with hard provider budgets, never required for core audits.
+- [ ] Notifications, Telegram integration, review queue and exportable patches.
 
 ## Phase 7 — Production readiness
 - [ ] Tenant isolation, security review, abuse protection and retention controls.
