@@ -12,6 +12,7 @@ The integration currently supports:
 - Explicit "Sync & save report" action that persists a bounded snapshot and sync history in WebScope D1.
 - Five-minute per-site sync cooldown, four-sync per-site daily cap and a 1,000-row cap per saved snapshot.
 - Saved sync history is retained for 90 days; expired snapshots are pruned when a new sync is requested.
+- Indexed-version URL Inspection with a 20-request per-site daily cap and five-minute cooldown for the same URL.
 - Refresh-token rotation and AES-GCM encryption of the credential bundle before D1 storage.
 
 ## Google Cloud setup
@@ -84,6 +85,8 @@ All routes below require a valid Cloudflare Access identity, workspace membershi
 - `POST /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync` — fetch and store a bounded report snapshot. JSON body: `{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","dimension":"query"}`.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs` — list recent snapshot metadata.
 - `GET /api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs/:syncRunId/rows` — reload the saved report rows.
+- `POST /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — inspect a URL using Google's indexed-version-only report; JSON body: `{"url":"https://example.com/page","language_code":"en-US"}`.
+- `GET /api/v1/workspaces/:workspaceId/sites/:siteId/url-inspections` — list recent inspection records.
 
 The selected property must match the registered hostname: URL-prefix properties must match exactly; a domain property may cover the registered host or a subdomain. This helps prevent Search Console metrics from being attached to an unrelated website.
 
@@ -105,4 +108,5 @@ The selected property is saved to the WebScope workspace. The registered website
 - Manual snapshots persist in D1 with start/end dates, dimension, status and row count. Saved snapshots can be reloaded from the dashboard. The API caps a snapshot at 1,000 rows, limits each site to one sync per five minutes, and stops after four sync runs in a rolling 24-hour period. Saved GSC runs older than 90 days are removed when the next sync is requested.
 - This milestone does not schedule automatic or recurring GSC syncs, and it does not yet provide trend aggregations across snapshots.
 - Google OAuth consent-screen verification may be required before broad public use. During development, configure permitted test users.
-- No sitemap submission, URL inspection write action, property add/remove, CMS write, or website modification is performed.
+- URL Inspection reads only the indexed version known to Google; it does not run a live URL test and does not request indexing. The API is limited to 20 inspections per site per rolling day and one request per URL every five minutes.
+- No sitemap submission, indexing request, property add/remove, CMS write, or website modification is performed.
