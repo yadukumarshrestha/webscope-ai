@@ -45,6 +45,9 @@ type SiteSummary = {
   created_at: string;
   gsc_status: string | null;
   gsc_property: string | null;
+  verification_token: string;
+  verification_method: string;
+  verified_at: string | null;
 };
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -289,6 +292,31 @@ async function getGscAccessToken(
   return { accessToken: nextCredentials.access_token, integration: { ...integration, credentials_ciphertext: encrypted.ciphertext, credentials_iv: encrypted.iv, token_expiry_at: expiry } };
 }
 
+async function hasDnsVerificationRecord(hostname: string, token: string): Promise<boolean> {
+  const query = new URL("https://cloudflare-dns.com/dns-query");
+  query.searchParams.set("name", `_webscope-verify.${hostname}`);
+  query.searchParams.set("type", "TXT");
+
+  const response = await fetch(query.toString(), {
+    headers: { Accept: "application/dns-json" },
+    redirect: "error"
+  });
+  if (!response.ok) return false;
+  const payload = await response.json() as {
+    Status?: number;
+    Answer?: Array<{ type?: number; data?: string }>;
+  };
+  if (payload.Status !== 0 || !Array.isArray(payload.Answer)) return false;
+
+  const expected = `webscope-verification=${token}`;
+  return payload.Answer.some((answer) => {
+    if (answer.type !== 16 || typeof answer.data !== "string") return false;
+    // TXT character strings may be quoted or split into adjacent quoted chunks.
+    const normalized = answer.data.match(/"([^"]*)"/g)?.map((part) => part.slice(1, -1)).join("") ?? answer.data;
+    return normalized === expected;
+  });
+}
+
 async function listGoogleSearchConsoleProperties(accessToken: string): Promise<GscProperty[] | null> {
   const response = await fetch("https://www.googleapis.com/webmasters/v3/sites", {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
@@ -433,6 +461,7 @@ app.get("/api/v1/workspaces/:workspaceId/sites", async (c) => {
 
   const sites = await db.prepare(
     `SELECT s.id, s.hostname, s.canonical_url, s.label, s.verification_status, s.created_at,
+            s.verification_token, s.verification_method, s.verified_at,
             i.status AS gsc_status, i.external_account_ref AS gsc_property
      FROM sites s
      LEFT JOIN integrations i
@@ -470,7 +499,9 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
     const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
     if (!hostname || hostname.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) ||
         hostname === "localhost" || hostname.endsWith(".localhost") ||
-        hostname.endsWith(".local") || hostname.endsWith(".internal")) {
+        hostname.endsWith(".local") || hostname.endsWith(".internal") ||
+        hostname.endsWith(".test") || hostname.endsWith(".example") ||
+        hostname.endsWith(".invalid") || hostname.endsWith(".onion")) {
       throw new Error("non-public host");
     }
     url.hostname = hostname;
@@ -485,10 +516,11 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
   const hostname = new URL(canonicalUrl).hostname;
   const label = typeof body.label === "string" ? body.label.trim().slice(0, 80) || null : null;
   const siteId = crypto.randomUUID();
+  const verificationToken = randomBase64Url(24);
   try {
     await db.prepare(
-      "INSERT INTO sites (id, workspace_id, hostname, canonical_url, label) VALUES (?, ?, ?, ?, ?)"
-    ).bind(siteId, workspaceId, hostname, canonicalUrl, label).run();
+      "INSERT INTO sites (id, workspace_id, hostname, canonical_url, label, verification_token, verification_method) VALUES (?, ?, ?, ?, ?, ?, 'dns_txt')"
+    ).bind(siteId, workspaceId, hostname, canonicalUrl, label, verificationToken).run();
   } catch (error) {
     if (error instanceof Error && error.message.includes("UNIQUE constraint failed: sites.workspace_id, sites.hostname")) {
       return c.json({ error: "site_already_registered", message: "This hostname is already registered in the workspace." }, 409);
@@ -497,10 +529,70 @@ app.post("/api/v1/workspaces/:workspaceId/sites", async (c) => {
   }
 
   return c.json({
-    site: { id: siteId, hostname, canonical_url: canonicalUrl, label, verification_status: "unverified", gsc_status: null, gsc_property: null }
+    site: { id: siteId, hostname, canonical_url: canonicalUrl, label, verification_status: "unverified", verification_token: verificationToken, verification_method: "dns_txt", verified_at: null, gsc_status: null, gsc_property: null }
   }, 201);
 });
 
+
+
+// Site ownership is verified through a DNS TXT challenge. This endpoint only
+// queries Cloudflare's fixed DNS-over-HTTPS resolver; it never fetches the website.
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/verify", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your workspace role cannot verify websites." }, 403);
+  }
+
+  const candidate = await db.prepare(
+    `UPDATE sites
+     SET verification_last_checked_at = datetime('now')
+     WHERE id = ? AND workspace_id = ? AND verification_status = 'unverified'
+       AND (verification_last_checked_at IS NULL OR verification_last_checked_at <= datetime('now', '-1 minute'))
+     RETURNING hostname, verification_token`
+  ).bind(siteId, workspaceId).first<{ hostname: string; verification_token: string | null }>();
+
+  if (!candidate) {
+    const current = await db.prepare(
+      "SELECT verification_status, verified_at FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1"
+    ).bind(siteId, workspaceId).first<{ verification_status: string; verified_at: string | null }>();
+    if (!current) return c.json({ error: "not_found", message: "Website not found." }, 404);
+    if (current.verification_status === "verified") return c.json({ verified: true, verified_at: current.verified_at });
+    return c.json({ error: "verification_rate_limited", message: "Try another DNS check after one minute." }, 429);
+  }
+
+  if (!candidate.verification_token) {
+    return c.json({ error: "verification_unavailable", message: "This website does not have a verification token. Contact the workspace owner." }, 409);
+  }
+
+  let matched = false;
+  try {
+    matched = await hasDnsVerificationRecord(candidate.hostname, candidate.verification_token);
+  } catch {
+    return c.json({ error: "dns_lookup_failed", message: "The public DNS verification lookup could not be completed. Try again later." }, 502);
+  }
+
+  if (!matched) {
+    return c.json({
+      verified: false,
+      record_name: `_webscope-verify.${candidate.hostname}`,
+      record_value: `webscope-verification=${candidate.verification_token}`,
+      message: "The DNS TXT record was not found yet. Add the exact record and retry after DNS has propagated."
+    });
+  }
+
+  const update = await db.prepare(
+    `UPDATE sites SET verification_status = 'verified', verified_at = datetime('now')
+     WHERE id = ? AND workspace_id = ? AND verification_token = ? AND verification_status = 'unverified'`
+  ).bind(siteId, workspaceId, candidate.verification_token).run();
+
+  if (!update.success) return c.json({ error: "verification_save_failed", message: "The DNS record matched but the verification status could not be saved." }, 500);
+  return c.json({ verified: true, verified_at: new Date().toISOString(), method: "dns_txt" });
+});
 
 // Google Search Console OAuth initiation. Only the read-only Search Console scope is requested.
 app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/connect", async (c) => {
