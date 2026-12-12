@@ -104,3 +104,7 @@
  .dns-record{align-items:flex-start}
  .dns-record code{font-size:9px}
 }
+
+.sync-history{display:grid;gap:6px;margin:10px 0 12px;padding:10px;background:#f3f7f8;border:1px solid #e8eff1;border-radius:8px}
+.sync-history strong{font-size:10px;color:#49616a}
+.sync-history span{font-size:9px;color:#748693}
