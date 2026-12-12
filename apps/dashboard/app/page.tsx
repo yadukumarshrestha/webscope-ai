@@ -7,6 +7,8 @@ import {
   ShieldCheck, Sparkles, Upload, X
 } from "lucide-react";
 import { analyzeHtmlSnapshot, normalizePublicSiteUrl, type AuditFinding } from "@webscope/core";
+import { CrawlPanel } from "./components/CrawlPanel";
+import { ResearchWorkbench } from "./components/ResearchWorkbench";
 
 type User = { id: string; email: string; displayName: string };
 type Workspace = { id: string; name: string; role: "owner" | "admin" | "analyst" | "viewer" };
@@ -72,10 +74,16 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 const modules = [
-  { name: "Technical SEO", detail: "Metadata, links, indexing signals and crawl health", icon: Gauge, status: "Core engine" },
-  { name: "Search Console", detail: "Clicks, impressions, CTR and query trends", icon: Search, status: "Next phase" },
-  { name: "GEO & AEO", detail: "Evidence-based answer engine visibility", icon: Sparkles, status: "Planned" },
-  { name: "AI agents", detail: "Specialized research tasks with evidence trails", icon: Bot, status: "Planned" }
+  { name: "Technical SEO", detail: "Robots-aware crawls, metadata and page findings", icon: Gauge, status: "Available" },
+  { name: "Search Console", detail: "Read-only query snapshots and saved reports", icon: Search, status: "Available" },
+  { name: "Keyword Lab", detail: "Keyword lists and heuristic intent classification", icon: Sparkles, status: "Manual input" },
+  { name: "Competitor Intel", detail: "Register public competitor domains", icon: Globe2, status: "Registry" },
+  { name: "GEO Monitor", detail: "Sampled answer-engine observations", icon: Activity, status: "Manual evidence" },
+  { name: "AEO Studio", detail: "Answer-readiness and citation observations", icon: FileText, status: "Manual evidence" },
+  { name: "Content Intel", detail: "Page-level content and technical signals", icon: FileText, status: "Evidence-based" },
+  { name: "Indexing", detail: "Distinguish crawlability from measured indexing", icon: Search, status: "Partial" },
+  { name: "Browser Research", detail: "Public-web research through Cloudflare Browser Run", icon: Globe2, status: "Optional provider" },
+  { name: "SEO Strategy", detail: "Prioritize actions from saved evidence", icon: Bot, status: "Evidence-based" }
 ];
 
 export default function Home() {
@@ -589,6 +597,11 @@ export default function Home() {
                       )}
                     </div>
                   )}
+                  <CrawlPanel
+                    workspaceId={selectedWorkspaceId}
+                    site={site}
+                    canManage={["owner", "admin", "analyst"].includes(selectedWorkspace?.role ?? "")}
+                  />
                   <div className="site-integrations">
                     {site.gsc_property ? (
                       <>
@@ -715,7 +728,13 @@ export default function Home() {
         <section className="section-head modules-head" id="modules"><div><span className="eyebrow">INTELLIGENCE SUITE</span><h2>Explore the modules</h2><p>Focused tools that work together, not ten always-on servers.</p></div><span className="module-count">04 MODULES</span></section>
         <div className="module-grid">{modules.map(({name,detail,icon:Icon,status}) => <article className="module-card" key={name}><div className="module-icon"><Icon size={19}/></div><span className="module-state">{status}</span><h3>{name}</h3><p>{detail}</p><ArrowUpRight className="card-arrow" size={17}/></article>)}</div>
 
-        <footer><span>WEBSCOPE AI <span className="muted">· v0.2 workspace foundation</span></span><span><ShieldCheck size={14}/> Public-web data only · No website writes</span></footer>
+        <ResearchWorkbench
+          workspaceId={selectedWorkspaceId}
+          sites={sites}
+          role={selectedWorkspace?.role}
+        />
+
+        <footer><span>WEBSCOPE AI <span className="muted">· multi-site SEO workspace</span></span><span><ShieldCheck size={14}/> Public-web data only · No website writes</span></footer>
       </section>
     </main>
   );
