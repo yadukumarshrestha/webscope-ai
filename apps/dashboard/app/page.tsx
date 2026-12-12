@@ -200,7 +200,7 @@ export default function Home() {
     setMessage("");
     setAuditFileBusy(true);
     try {
-      if (!/\\.html?$/i.test(file.name)) throw new Error("Choose an .html or .htm file.");
+      if (!/\.html?$/i.test(file.name)) throw new Error("Choose an .html or .htm file.");
       if (file.size > 512 * 1024) throw new Error("The HTML file must be 512 KiB or smaller.");
       if (!auditPageUrl.trim()) throw new Error("Enter the page URL represented by this HTML file.");
       normalizePublicSiteUrl(auditPageUrl.trim());
