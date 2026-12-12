@@ -20,6 +20,8 @@ type Site = {
   gsc_property: string | null;
 };
 type GscProperty = { site_url: string; permission_level: string };
+type GscQueryRow = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
+type GscReport = { start_date: string; end_date: string; rows: GscQueryRow[] };
 type AuthState = "loading" | "signed_out" | "ready" | "config_required" | "error";
 type ApiErrorBody = { error?: string; message?: string };
 
@@ -68,6 +70,8 @@ export default function Home() {
   const [gscProperties, setGscProperties] = useState<Record<string, GscProperty[]>>({});
   const [gscSelections, setGscSelections] = useState<Record<string, string>>({});
   const [loadingPropertiesFor, setLoadingPropertiesFor] = useState("");
+  const [queryReports, setQueryReports] = useState<Record<string, GscReport>>({});
+  const [loadingReportFor, setLoadingReportFor] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
   const [siteUrl, setSiteUrl] = useState("");
   const [siteLabel, setSiteLabel] = useState("");
@@ -275,6 +279,29 @@ export default function Home() {
     }
   };
 
+  const loadQueryReport = async (siteId: string) => {
+    if (!selectedWorkspaceId) return;
+    const dateAtOffset = (days: number) => {
+      const date = new Date();
+      date.setUTCDate(date.getUTCDate() - days);
+      return date.toISOString().slice(0, 10);
+    };
+    const startDate = dateAtOffset(30);
+    const endDate = dateAtOffset(3);
+    setLoadingReportFor(siteId);
+    setErrorMessage("");
+    try {
+      const result = await apiRequest<GscReport>(
+        `/api/v1/workspaces/${encodeURIComponent(selectedWorkspaceId)}/sites/${encodeURIComponent(siteId)}/gsc/performance?startDate=${startDate}&endDate=${endDate}&dimension=query`
+      );
+      setQueryReports((current) => ({ ...current, [siteId]: result }));
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not load the Search Console report.");
+    } finally {
+      setLoadingReportFor("");
+    }
+  };
+
   return (
     <main className="shell">
       <aside className="sidebar">
@@ -341,7 +368,7 @@ export default function Home() {
           <div><span className="eyebrow">YOUR WORKSPACE</span><h2>Websites</h2><p>{selectedWorkspace ? `Sites in ${selectedWorkspace.name}` : "Connect your account and create a workspace to manage websites."}</p></div>
           <div className="section-actions">
             {authState === "ready" && <button className="outline-button" onClick={() => setShowWorkspaceForm((value) => !value)}><Plus size={14}/> New workspace</button>}
-            {authState === "ready" && selectedWorkspace && <button className="outline-button outline-primary" onClick={() => setShowSiteForm((value) => !value)}><Plus size={14}/> Add website</button>}
+            {authState === "ready" && selectedWorkspace && selectedWorkspace.role !== "viewer" && <button className="outline-button outline-primary" onClick={() => setShowSiteForm((value) => !value)}><Plus size={14}/> Add website</button>}
           </div>
         </section>
 
@@ -392,21 +419,41 @@ export default function Home() {
                     {site.gsc_property ? (
                       <>
                         <span className="gsc-connected"><CheckCircle2 size={13}/> Search Console · {site.gsc_property}</span>
-                        <button className="text-link" onClick={() => void loadGscProperties(site.id)}>Change property</button>
+                        {selectedWorkspace?.role !== "viewer" && <button className="text-link" onClick={() => void loadGscProperties(site.id)}>Change property</button>}
+                        <button className="text-link" disabled={loadingReportFor === site.id} onClick={() => void loadQueryReport(site.id)}>
+                          {loadingReportFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Activity size={13}/>} Load query report
+                        </button>
                       </>
                     ) : site.gsc_status === "connected" ? (
                       <>
                         <span className="gsc-pending"><CheckCircle2 size={13}/> Google account connected</span>
-                        <button className="primary-small" disabled={loadingPropertiesFor === site.id} onClick={() => void loadGscProperties(site.id)}>
+                        {selectedWorkspace?.role !== "viewer" && <button className="primary-small" disabled={loadingPropertiesFor === site.id} onClick={() => void loadGscProperties(site.id)}>
                           {loadingPropertiesFor === site.id ? <LoaderCircle className="spin" size={13}/> : <Search size={13}/>} Choose property
-                        </button>
+                        </button>}
                       </>
-                    ) : (
+                    ) : selectedWorkspace?.role !== "viewer" ? (
                       <button className="text-link" disabled={busySiteId === site.id} onClick={() => void connectSearchConsole(site.id)}>
                         {busySiteId === site.id ? <LoaderCircle className="spin" size={13}/> : <Plus size={13}/>} Connect Search Console
                       </button>
-                    )}
+                    ) : <span className="site-muted">Search Console not connected</span>}
                   </div>
+                  {queryReports[site.id] && (
+                    <div className="gsc-report">
+                      <div className="gsc-report-heading">
+                        <div><strong>Search queries</strong><span>{queryReports[site.id].start_date} — {queryReports[site.id].end_date} · Google-reported data</span></div>
+                        <button className="icon-button" onClick={() => setQueryReports((current) => { const next = { ...current }; delete next[site.id]; return next; })} aria-label="Close query report"><X size={14}/></button>
+                      </div>
+                      <p className="gsc-delay-note">Recent Search Console data can be delayed or incomplete. This report excludes the latest three calendar days.</p>
+                      {queryReports[site.id].rows.length === 0 ? <p className="site-muted">No query rows were returned for this date range.</p> : (
+                        <div className="gsc-table-wrap"><table className="gsc-table">
+                          <thead><tr><th>Query</th><th>Clicks</th><th>Impressions</th><th>CTR</th><th>Position</th></tr></thead>
+                          <tbody>{queryReports[site.id].rows.slice(0, 10).map((row, index) => (
+                            <tr key={`${row.keys?.[0] ?? "query"}-${index}`}><td>{row.keys?.[0] ?? "—"}</td><td>{Math.round(row.clicks ?? 0).toLocaleString()}</td><td>{Math.round(row.impressions ?? 0).toLocaleString()}</td><td>{((row.ctr ?? 0) * 100).toFixed(1)}%</td><td>{(row.position ?? 0).toFixed(1)}</td></tr>
+                          ))}</tbody>
+                        </table></div>
+                      )}
+                    </div>
+                  )}
                   {gscProperties[site.id] && gscProperties[site.id].length > 0 && (
                     <div className="property-picker">
                       <label htmlFor={`gsc-property-${site.id}`}>Choose an accessible Search Console property</label>
