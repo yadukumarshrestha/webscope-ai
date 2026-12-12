@@ -72,8 +72,10 @@ describe("Search Console property matching", () => {
 
   it("accepts only the registered domain family", () => {
     expect(isRelatedSearchConsoleProperty("example.com", "sc-domain:example.com")).toBe(true);
-    expect(isRelatedSearchConsoleProperty("www.example.com", "https://example.com/")).toBe(true);
-    expect(isRelatedSearchConsoleProperty("example.com", "https://blog.example.com/")).toBe(true);
+    expect(isRelatedSearchConsoleProperty("www.example.com", "sc-domain:example.com")).toBe(true);
+    expect(isRelatedSearchConsoleProperty("www.example.com", "https://www.example.com/")).toBe(true);
+    expect(isRelatedSearchConsoleProperty("www.example.com", "https://example.com/")).toBe(false);
+    expect(isRelatedSearchConsoleProperty("example.com", "https://blog.example.com/")).toBe(false);
     expect(isRelatedSearchConsoleProperty("example.com", "https://example.net/")).toBe(false);
     expect(isRelatedSearchConsoleProperty("example.com", "sc-domain:evil-example.com")).toBe(false);
   });
