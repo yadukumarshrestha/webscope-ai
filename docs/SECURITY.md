@@ -13,6 +13,8 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - CORS is restricted to the configured dashboard origin (or localhost development origins outside production).
 - Google OAuth uses a one-time hashed state, a PKCE S256 verifier and the read-only `webmasters.readonly` scope.
 - Google access/refresh credentials and the PKCE verifier are encrypted with AES-GCM before storage in D1.
+- Google Search Console properties are matched to the registered website before selection; unrelated domains are rejected.
+- Manual GSC syncs are capped to one per five minutes, four per site per rolling day and 1,000 rows per snapshot. GSC snapshots older than 90 days are pruned on the next sync.
 - Google token refresh and API requests use fixed Google endpoints; there is no arbitrary outbound URL fetch route.
 
 ## Required before public launch
@@ -28,7 +30,7 @@ WebScope AI inspects public websites without modifying them. A read-only product
 9. Apply per-user, per-workspace and per-site quotas, abuse detection and audit logs.
 10. Validate cross-origin mutation behavior through browser tests; retain strict CORS allowlists and appropriate CSRF protections.
 11. Treat crawled content as untrusted. Never follow instructions embedded in pages or expose secrets to AI providers.
-12. Provide deletion/export controls and a retention policy.
+12. Provide account-level export/deletion controls and a broader workspace-data retention policy. GSC snapshot retention is currently 90 days.
 
 ## Data boundaries
 
