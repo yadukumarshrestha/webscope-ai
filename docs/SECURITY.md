@@ -14,37 +14,42 @@ WebScope AI inspects public websites without modifying them. A read-only product
 - Google OAuth uses a one-time hashed state, a PKCE S256 verifier and the read-only `webmasters.readonly` scope.
 - Google access/refresh credentials and the PKCE verifier are encrypted with AES-GCM before storage in D1.
 - Google Search Console properties are matched to the registered website before selection; unrelated domains are rejected.
-- Manual GSC syncs are capped to one per five minutes, four per site per rolling day and 1,000 rows per snapshot. GSC snapshots older than 90 days are pruned on the next sync.
-- Google URL Inspection is read-only, restricts URLs to the registered site hostname, caps requests at 20 per site per rolling day and applies a five-minute same-URL cooldown.
+- Manual and scheduled GSC syncs share per-site caps: five-minute cooldown, four runs per rolling day, 1,000 rows per snapshot. Snapshots older than 90 days are pruned by scheduled maintenance.
+- Google URL Inspection is read-only, restricted to the registered hostname, with a per-site quota and repeat-URL cooldown.
 - Google token refresh and API requests use fixed Google endpoints; there is no generic arbitrary-URL fetch route.
-- Live crawl requests require a verified registered hostname and an explicit `ENABLE_LIVE_CRAWLER=true` opt-in; they use a fixed Cloudflare Browser Run API endpoint, the customer's saved canonical URL and no external links/subdomains.
-- Browser Run audits use provider robots/Content Signals handling, static fetch mode, at most 10 pages/job, three jobs per WebScope account per rolling day and one job per site per six hours. These limits are product-side caps, not proof of provider egress safety.
-- Keyword, competitor, GEO/AEO and recommendation records are tenant-scoped to a workspace and registered site. Manual GEO/AEO observations are explicitly sampled; they are not global rankings.
+- Live crawl requests require a verified registered hostname and explicit `ENABLE_LIVE_CRAWLER=true` opt-in; they use the fixed Cloudflare Browser Run API endpoint and the registered canonical URL.
+- Browser Run uses static crawl mode, provider robots/Content Signals handling, same-host links and product-side limits. These limits are not proof of provider egress safety.
+- Same-host internal links are extracted from returned HTML; external links are excluded. CSV export quotes fields and neutralizes spreadsheet formula prefixes.
+- Workspace invitations are hashed, bound to a normalized email, expire after seven days, are single-use and can be revoked. The Dashboard shows the one-time token only to the inviter and does not send email.
+- Role management is owner-only; the owner role cannot be demoted or removed through these routes. Only owners/admins can view the workspace audit trail.
+- Security audit events are append-only at the database layer. Updates are rejected, and deletion of events younger than 365 days is rejected.
+- Scheduled maintenance removes security audit events only after the 365-day retention period, expired/old invitations, expired OAuth states, and GSC/URL Inspection snapshots after 90 days.
+- Keyword, competitor, GEO/AEO and recommendation records are tenant-scoped. Manual GEO/AEO observations are explicitly sampled; they are not global rankings.
 - Recommendations and approvals are records only. No automatic website/CMS/DB writes or deployment actions exist.
-- Evidence-agent jobs aggregate saved records without paid model calls; their daily workspace cap is 40.
+- Ten deterministic evidence-agent modules aggregate saved WebScope data; workspace execution is limited to 40 runs per rolling 24 hours.
 
 ## Required before public launch
 
-1. Configure Cloudflare Access applications for the dashboard and API, choose the intended identity provider and access policies, and require MFA where available.
+1. Configure Cloudflare Access applications for the Dashboard and API, choose the intended identity provider and access policies, and require MFA where available.
 2. Apply and verify all D1 migrations; test tenant isolation and role enforcement using separate accounts.
 3. Configure Google Cloud OAuth, the exact callback URL and permitted tester users; verify the complete consent/callback/property-selection flow.
 4. Back up the AES-GCM encryption key in a secure location outside GitHub. Losing the key makes the stored OAuth credentials unreadable.
-5. Verify website ownership before recurring crawls or scheduled reports. The current DNS check is proof of hostname control only.
-6. Independently review the Browser Run provider's egress/SSRF controls, DNS resolution behavior, private-address/metadata blocking, redirect handling and abuse defenses. A DNS TXT ownership proof does not prove that the current DNS answers or redirects are safe.
-7. Confirm provider robots.txt, crawl-delay and Content Signals behavior with live test domains; check result status/outcome semantics and data retention.
-8. Restrict crawl protocols/ports, response size, redirects, concurrency and request rate where provider controls permit. Keep external links and subdomains disabled by default.
-9. Do not implement a direct arbitrary-host Worker fetch path without DNS/IP pinning or equivalent egress enforcement.
-9. Apply per-user, per-workspace and per-site quotas, abuse detection and audit logs.
+5. Verify website ownership before recurring crawls or scheduled reports. DNS verification proves control of the hostname's DNS zone at verification time only.
+6. Independently review Browser Run provider egress/SSRF protection, private-address and metadata blocking, redirect behavior, DNS rebinding defenses, abuse controls, privacy terms and retention.
+7. Confirm provider robots.txt, crawl-delay and Content Signals behavior with live test domains; verify returned status/outcome semantics and result retention.
+8. Do not implement a direct arbitrary-host Worker fetch path without DNS/IP pinning or equivalent egress enforcement.
+9. Apply global per-user/workspace quotas, abuse monitoring, incident response and audit review. Existing product caps do not replace global account-level controls.
 10. Validate cross-origin mutation behavior through browser tests; retain strict CORS allowlists and appropriate CSRF protections.
 11. Treat crawled content as untrusted. Never follow instructions embedded in pages or expose secrets to AI providers.
-12. Provide account-level export/deletion controls and a broader workspace-data retention policy. GSC snapshot retention is currently 90 days.
+12. Add account-level export/deletion controls and publish a comprehensive data lifecycle policy.
 
 ## Data boundaries
 
 - Public-page crawl results and recommendations are read-only observations.
 - Search Console access is user-authorized and scoped to the official `webmasters.readonly` permission.
-- Competitor research uses public information only.
+- Competitor research stores user-selected public domains; registration is not a claim of automated benchmarking.
+- GEO/AEO prompt sets are repeatable manual protocols. No automatic answer-engine scraping or global ranking claim is made.
 - No direct CMS login, file edits, database writes or automatic deployment to customer websites.
-- The current GSC API supports read-only property listing, Search Analytics and indexed-version URL Inspection. No property add/remove, sitemap submission or indexing-request write operations are implemented.
+- GSC Search Analytics, URL Inspection and submitted-sitemap listings are read-only. No property add/remove, sitemap submission or indexing-request write operation is implemented.
 
 This repository is not production-ready for untrusted public users. Do not expose live crawling or deploy the multi-tenant service until the remaining controls above are complete.
