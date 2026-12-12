@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { isRelatedSearchConsoleProperty, isValidGscDate } from "./gsc-utils";
+import { extractHtmlPageSignals, isSameHostnamePage } from "./crawl-utils";
+import { analyzeHtmlSnapshot } from "@webscope/core";
 
 type Bindings = {
   DB?: D1Database;
@@ -13,6 +15,8 @@ type Bindings = {
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
   TOKEN_ENCRYPTION_KEY?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  BROWSER_RUN_API_TOKEN?: string;
 };
 
 type AccessIdentity = {
@@ -1096,6 +1100,412 @@ app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/gsc/sync-runs", async (c)
      LIMIT 20`
   ).bind(workspaceId, siteId).all();
   return c.json({ sync_runs: runs.results ?? [] });
+});
+
+
+type BrowserRunApiResponse<T> = {
+  success?: boolean;
+  errors?: Array<{ code?: number; message?: string }>;
+  result?: T;
+};
+
+type BrowserRunRecord = {
+  url?: string;
+  status?: string;
+  outcome?: string;
+  html?: string;
+  metadata?: {
+    status?: number;
+    title?: string;
+    url?: string;
+    contentType?: string;
+  };
+};
+
+type BrowserRunCrawlResult = {
+  id?: string;
+  status?: string;
+  total?: number;
+  finished?: number;
+  browserSecondsUsed?: number;
+  robots?: Array<{ origin?: string; state?: string; status?: number }>;
+  records?: BrowserRunRecord[];
+};
+
+function browserRunConfigured(env: Bindings): boolean {
+  return !!env.CLOUDFLARE_ACCOUNT_ID?.trim() && !!env.BROWSER_RUN_API_TOKEN?.trim();
+}
+
+async function browserRunRequest<T>(
+  env: Bindings,
+  path: string,
+  init: RequestInit = {}
+): Promise<BrowserRunApiResponse<T>> {
+  if (!browserRunConfigured(env)) throw new Error("browser_run_not_configured");
+  const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(env.CLOUDFLARE_ACCOUNT_ID!)}/browser-run/${path.replace(/^\\/+/, "")}`);
+  const response = await fetch(url.toString(), {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${env.BROWSER_RUN_API_TOKEN}`,
+      Accept: "application/json",
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers ?? {})
+    },
+    redirect: "error"
+  });
+  const payload = await response.json() as BrowserRunApiResponse<T>;
+  if (!response.ok || payload.success === false) {
+    const providerCode = payload.errors?.[0]?.code;
+    throw new Error(`browser_run_provider_error:${providerCode ?? response.status}`);
+  }
+  return payload;
+}
+
+async function getAuditRunForWorkspace(
+  db: D1Database,
+  workspaceId: string,
+  siteId: string,
+  auditRunId: string
+): Promise<Record<string, unknown> | null> {
+  return db.prepare(
+    `SELECT id, site_id, workspace_id, status, provider, provider_job_id, error_code,
+            pages_crawled, issue_count, total_urls, finished_urls, robots_json,
+            provider_seconds_used, page_limit, started_at, completed_at, created_at, summary_json
+     FROM audit_runs
+     WHERE id = ? AND workspace_id = ? AND site_id = ?
+     LIMIT 1`
+  ).bind(auditRunId, workspaceId, siteId).first<Record<string, unknown>>();
+}
+
+async function saveBrowserRunResults(
+  db: D1Database,
+  auditRunId: string,
+  siteHostname: string,
+  result: BrowserRunCrawlResult,
+  pageLimit: number
+): Promise<{ pagesCrawled: number; issueCount: number; totalUrls: number }> {
+  const records = Array.isArray(result.records) ? result.records.slice(0, pageLimit) : [];
+  const pageStatements: D1PreparedStatement[] = [];
+  const issueStatements: D1PreparedStatement[] = [];
+  let pagesCrawled = 0;
+  let issueCount = 0;
+  const seen = new Set<string>();
+
+  for (const record of records) {
+    if (!record.url || !isSameHostnamePage(siteHostname, record.url)) continue;
+    if (seen.has(record.url)) continue;
+    seen.add(record.url);
+
+    const crawlStatus = ["completed", "disallowed", "skipped", "errored", "cancelled"].includes(record.status ?? "")
+      ? record.status!
+      : "errored";
+    const html = typeof record.html === "string" ? record.html : "";
+    const htmlBytes = new TextEncoder().encode(html).byteLength;
+    const signals = html && htmlBytes <= 512 * 1024 ? extractHtmlPageSignals(html) : null;
+    const httpStatus = Number.isInteger(record.metadata?.status) ? record.metadata!.status! : null;
+
+    if (crawlStatus === "completed" && record.outcome === "success") pagesCrawled += 1;
+    pageStatements.push(db.prepare(
+      `INSERT OR REPLACE INTO audit_pages
+        (id, audit_run_id, url, crawl_status, outcome, http_status, title, description,
+         canonical_url, content_type, content_bytes, word_count, h1_count, robots_meta, has_json_ld)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      crypto.randomUUID(), auditRunId, record.url, crawlStatus, record.outcome ?? null,
+      httpStatus, signals?.title ?? record.metadata?.title ?? null,
+      signals?.description ?? null, signals?.canonicalUrl ?? null,
+      record.metadata?.contentType ?? null, html ? htmlBytes : null,
+      signals?.wordCount ?? 0, signals?.h1Count ?? 0, signals?.robots ?? null,
+      signals?.hasJsonLd ? 1 : 0
+    ));
+
+    if (signals && html) {
+      const findings = analyzeHtmlSnapshot({ html, pageUrl: record.url });
+      for (const finding of findings) {
+        issueStatements.push(db.prepare(
+          `INSERT INTO audit_issues
+            (id, audit_run_id, url, rule_id, severity, title, evidence_json, recommendation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          crypto.randomUUID(), auditRunId, finding.url, finding.ruleId, finding.severity,
+          finding.title, JSON.stringify(finding.evidence), finding.recommendation
+        ));
+      }
+    } else if (crawlStatus === "completed" && htmlBytes > 512 * 1024) {
+      issueStatements.push(db.prepare(
+        `INSERT INTO audit_issues
+          (id, audit_run_id, url, rule_id, severity, title, evidence_json, recommendation)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        crypto.randomUUID(), auditRunId, record.url, "HTML_SNAPSHOT_TOO_LARGE", "info",
+        "Page snapshot exceeded the local analysis limit",
+        JSON.stringify({ contentBytes: htmlBytes, maximumBytes: 512 * 1024 }),
+        "The page was crawled but not analyzed by the local HTML rules because its HTML exceeded 512 KiB."
+      ));
+    }
+  }
+
+  for (let offset = 0; offset < pageStatements.length; offset += 50) {
+    await db.batch(pageStatements.slice(offset, offset + 50));
+  }
+  for (let offset = 0; offset < issueStatements.length; offset += 50) {
+    await db.batch(issueStatements.slice(offset, offset + 50));
+  }
+
+  const issueTotal = issueStatements.length;
+  const robots = Array.isArray(result.robots) ? result.robots.slice(0, 50) : [];
+  const totalUrls = Number.isFinite(result.total) ? Math.min(Number(result.total), pageLimit) : records.length;
+  await db.prepare(
+    `UPDATE audit_runs
+     SET status = 'completed', completed_at = datetime('now'), pages_crawled = ?,
+         issue_count = ?, total_urls = ?, finished_urls = ?, robots_json = ?,
+         provider_seconds_used = ?, summary_json = ?
+     WHERE id = ?`
+  ).bind(
+    pagesCrawled, issueTotal, totalUrls, Number.isFinite(result.finished) ? result.finished : records.length,
+    JSON.stringify(robots), Number.isFinite(result.browserSecondsUsed) ? result.browserSecondsUsed : null,
+    JSON.stringify({
+      providerStatus: result.status ?? "completed",
+      pagesReturned: records.length,
+      pagesCrawled,
+      issues: issueTotal,
+      robots,
+      crawlingMode: "static_html",
+      renderJavaScript: false
+    }),
+    auditRunId
+  ).run();
+
+  return { pagesCrawled, issueCount: issueTotal, totalUrls };
+}
+
+app.post("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+  if (!["owner", "admin", "analyst"].includes(membership.role)) {
+    return c.json({ error: "forbidden", message: "Your workspace role cannot start audits." }, 403);
+  }
+  if (!browserRunConfigured(c.env)) {
+    return c.json({
+      error: "crawler_not_configured",
+      message: "Configure CLOUDFLARE_ACCOUNT_ID and the BROWSER_RUN_API_TOKEN Worker secret to enable live crawling."
+    }, 503);
+  }
+
+  const site = await db.prepare(
+    `SELECT id, hostname, canonical_url, verification_status
+     FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1`
+  ).bind(siteId, workspaceId).first<{
+    id: string; hostname: string; canonical_url: string; verification_status: string;
+  }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+  if (site.verification_status !== "verified") {
+    return c.json({ error: "site_not_verified", message: "Verify ownership with the DNS TXT record before starting a live audit." }, 409);
+  }
+
+  let startUrl: URL;
+  try {
+    startUrl = new URL(site.canonical_url);
+  } catch {
+    return c.json({ error: "invalid_registered_site", message: "The registered website URL is invalid." }, 409);
+  }
+  if (!isSameHostnamePage(site.hostname, startUrl.toString())) {
+    return c.json({ error: "registered_site_mismatch", message: "The saved website hostname does not match its canonical URL." }, 409);
+  }
+
+  const body = await readJson(c);
+  const requestedLimit = typeof body?.page_limit === "number" ? body.page_limit : 5;
+  const pageLimit = Math.max(1, Math.min(10, Math.floor(requestedLimit)));
+  const source = body?.source === "sitemaps" ? "sitemaps" : "all";
+
+  const auditRunId = crypto.randomUUID();
+  const reservation = await db.prepare(
+    `INSERT INTO audit_runs
+      (id, site_id, workspace_id, status, started_at, provider, started_by, page_limit)
+     SELECT ?, ?, ?, 'queued', datetime('now'), 'cloudflare-browser-run', ?, ?
+     WHERE (SELECT COUNT(*) FROM audit_runs
+            WHERE provider = 'cloudflare-browser-run' AND created_at >= datetime('now', '-1 day')) < 3
+       AND NOT EXISTS (
+            SELECT 1 FROM audit_runs
+            WHERE site_id = ? AND provider = 'cloudflare-browser-run'
+              AND created_at >= datetime('now', '-6 hours')
+              AND status IN ('queued', 'running', 'completed')
+       )
+     RETURNING id`
+  ).bind(auditRunId, siteId, workspaceId, identity.id, pageLimit, siteId)
+    .first<{ id: string }>();
+
+  if (!reservation) {
+    return c.json({
+      error: "crawler_quota_reached",
+      message: "WebScope allows at most three live crawl jobs per Cloudflare account per day and one audit per website every six hours."
+    }, 429);
+  }
+
+  try {
+    const providerResponse = await browserRunRequest<string>(c.env, "crawl", {
+      method: "POST",
+      body: JSON.stringify({
+        url: startUrl.toString(),
+        limit: pageLimit,
+        depth: 2,
+        source,
+        formats: ["html"],
+        render: false,
+        crawlPurposes: ["search"],
+        contentUse: "reference",
+        maxAge: 3600,
+        options: { includeExternalLinks: false, includeSubdomains: false }
+      })
+    });
+    const providerJobId = typeof providerResponse.result === "string" ? providerResponse.result : "";
+    if (!providerJobId) throw new Error("browser_run_missing_job_id");
+
+    await db.prepare(
+      "UPDATE audit_runs SET status = 'running', provider_job_id = ? WHERE id = ? AND workspace_id = ?"
+    ).bind(providerJobId, auditRunId, workspaceId).run();
+
+    return c.json({
+      audit_run: {
+        id: auditRunId,
+        status: "running",
+        provider: "Cloudflare Browser Run",
+        page_limit: pageLimit,
+        source,
+        render: false,
+        robots_policy: "respected_by_provider",
+        content_use: "reference"
+      }
+    }, 202);
+  } catch (error) {
+    const code = error instanceof Error && error.message.startsWith("browser_run_provider_error:")
+      ? error.message.slice("browser_run_provider_error:".length)
+      : "provider_start_failed";
+    await db.prepare(
+      "UPDATE audit_runs SET status = 'failed', error_code = ?, completed_at = datetime('now') WHERE id = ?"
+    ).bind(code, auditRunId).run();
+    return c.json({ error: "crawler_start_failed", message: "Cloudflare Browser Run could not start this audit. Check the token permission and account usage limits." }, 502);
+  }
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+
+  const site = await db.prepare("SELECT id FROM sites WHERE id = ? AND workspace_id = ? LIMIT 1")
+    .bind(siteId, workspaceId).first<{ id: string }>();
+  if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+  const runs = await db.prepare(
+    `SELECT id, status, provider, error_code, pages_crawled, issue_count,
+            total_urls, finished_urls, page_limit, started_at, completed_at, created_at
+     FROM audit_runs WHERE workspace_id = ? AND site_id = ?
+       AND provider = 'cloudflare-browser-run'
+     ORDER BY created_at DESC LIMIT 10`
+  ).bind(workspaceId, siteId).all();
+  return c.json({ crawls: runs.results ?? [] });
+});
+
+app.get("/api/v1/workspaces/:workspaceId/sites/:siteId/crawls/:auditRunId", async (c) => {
+  const db = getDatabase(c)!;
+  const identity = c.get("identity");
+  const workspaceId = c.req.param("workspaceId");
+  const siteId = c.req.param("siteId");
+  const auditRunId = c.req.param("auditRunId");
+  const membership = await findMembership(db, workspaceId, identity.id);
+  if (!membership) return c.json({ error: "not_found", message: "Workspace not found." }, 404);
+
+  const run = await getAuditRunForWorkspace(db, workspaceId, siteId, auditRunId) as {
+    id: string; status: string; provider_job_id: string | null; error_code: string | null;
+    provider: string; page_limit: number; pages_crawled: number; issue_count: number;
+    total_urls: number; finished_urls: number; robots_json: string | null;
+    provider_seconds_used: number | null; summary_json: string | null;
+    created_at: string; started_at: string | null; completed_at: string | null;
+  } | null;
+  if (!run || run.provider !== "cloudflare-browser-run") {
+    return c.json({ error: "not_found", message: "Crawl run not found." }, 404);
+  }
+
+  if (["queued", "running"].includes(run.status)) {
+    if (!run.provider_job_id || !browserRunConfigured(c.env)) {
+      return c.json({ error: "crawler_job_unavailable", message: "The external crawl job cannot be checked. Verify the Browser Run configuration." }, 503);
+    }
+    try {
+      const poll = await browserRunRequest<BrowserRunCrawlResult>(
+        c.env,
+        `crawl/${encodeURIComponent(run.provider_job_id)}?limit=1`,
+        { method: "GET" }
+      );
+      const providerStatus = poll.result?.status ?? "running";
+      if (providerStatus === "running") {
+        return c.json({ audit_run: { ...run, provider_status: providerStatus } });
+      }
+      if (providerStatus !== "completed") {
+        await db.prepare(
+          "UPDATE audit_runs SET status = 'failed', error_code = ?, completed_at = datetime('now') WHERE id = ?"
+        ).bind(providerStatus, auditRunId).run();
+        return c.json({ audit_run: { ...run, status: "failed", error_code: providerStatus } });
+      }
+
+      const full = await browserRunRequest<BrowserRunCrawlResult>(
+        c.env,
+        `crawl/${encodeURIComponent(run.provider_job_id)}?limit=${run.page_limit}`,
+        { method: "GET" }
+      );
+      const fullResult = full.result;
+      if (!fullResult) throw new Error("browser_run_empty_result");
+
+      const site = await db.prepare("SELECT hostname FROM sites WHERE id = ? AND workspace_id = ?")
+        .bind(siteId, workspaceId).first<{ hostname: string }>();
+      if (!site) return c.json({ error: "not_found", message: "Website not found." }, 404);
+
+      const saved = await saveBrowserRunResults(db, auditRunId, site.hostname, fullResult, run.page_limit);
+      const updated = await getAuditRunForWorkspace(db, workspaceId, siteId, auditRunId);
+      const pages = await db.prepare(
+        `SELECT url, crawl_status, outcome, http_status, title, description, canonical_url,
+                content_type, content_bytes, word_count, h1_count, robots_meta, has_json_ld
+         FROM audit_pages WHERE audit_run_id = ? ORDER BY url LIMIT 25`
+      ).bind(auditRunId).all();
+      const issues = await db.prepare(
+        `SELECT url, rule_id, severity, title, evidence_json, recommendation
+         FROM audit_issues WHERE audit_run_id = ?
+         ORDER BY CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END
+         LIMIT 100`
+      ).bind(auditRunId).all();
+      return c.json({ audit_run: updated, crawl: saved, pages: pages.results ?? [], issues: issues.results ?? [] });
+    } catch {
+      await db.prepare(
+        "UPDATE audit_runs SET status = 'failed', error_code = 'result_fetch_failed', completed_at = datetime('now') WHERE id = ?"
+      ).bind(auditRunId).run();
+      return c.json({ error: "crawler_result_failed", message: "The crawl completed but its results could not be processed. Check the provider job and try another audit." }, 502);
+    }
+  }
+
+  const pages = await db.prepare(
+    `SELECT url, crawl_status, outcome, http_status, title, description, canonical_url,
+            content_type, content_bytes, word_count, h1_count, robots_meta, has_json_ld
+     FROM audit_pages WHERE audit_run_id = ? ORDER BY url LIMIT 25`
+  ).bind(auditRunId).all();
+  const issues = await db.prepare(
+    `SELECT url, rule_id, severity, title, evidence_json, recommendation
+     FROM audit_issues WHERE audit_run_id = ?
+     ORDER BY CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END
+     LIMIT 100`
+  ).bind(auditRunId).all();
+  let robots: unknown[] = [];
+  try {
+    const value: unknown = JSON.parse(run.robots_json ?? "[]");
+    if (Array.isArray(value)) robots = value;
+  } catch { /* invalid provider response */ }
+  return c.json({ audit_run: run, pages: pages.results ?? [], issues: issues.results ?? [], robots });
 });
 
 app.notFound((c) => c.json({ error: "not_found", message: "The requested API route does not exist." }, 404));
