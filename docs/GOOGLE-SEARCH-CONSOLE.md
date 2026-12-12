@@ -10,7 +10,8 @@ The integration currently supports:
 - Explicit selection of one accessible property per registered website.
 - Read-only Search Analytics queries (query, page, country, device or date dimension).
 - Explicit "Sync & save report" action that persists a bounded snapshot and sync history in WebScope D1.
-- Five-minute per-site sync cooldown, 12-sync per-site daily cap and a 1,000-row cap per saved snapshot.
+- Five-minute per-site sync cooldown, four-sync per-site daily cap and a 1,000-row cap per saved snapshot.
+- Saved sync history is retained for 90 days; expired snapshots are pruned when a new sync is requested.
 - Refresh-token rotation and AES-GCM encryption of the credential bundle before D1 storage.
 
 ## Google Cloud setup
@@ -87,7 +88,7 @@ The selected property is saved to the WebScope workspace. The registered website
 - Search Console requires a Google account with permission on each property.
 - Search Analytics is not real-time and may contain delayed or partial data. Display the Google reporting date range and last-sync time; do not label it live.
 - Tokens are encrypted using AES-GCM before D1 storage. Losing the encryption key makes stored credentials unreadable; keep a protected backup outside GitHub.
-- Manual snapshots persist in D1 with start/end dates, dimension, status and row count. The API caps a snapshot at 1,000 rows, limits each site to one sync per five minutes, and stops after 12 sync runs in a rolling 24-hour period.
+- Manual snapshots persist in D1 with start/end dates, dimension, status and row count. The API caps a snapshot at 1,000 rows, limits each site to one sync per five minutes, and stops after four sync runs in a rolling 24-hour period. Saved GSC runs older than 90 days are removed when the next sync is requested.
 - This milestone does not schedule automatic or recurring GSC syncs, and it does not yet provide trend aggregations across snapshots.
 - Google OAuth consent-screen verification may be required before broad public use. During development, configure permitted test users.
 - No sitemap submission, URL inspection write action, property add/remove, CMS write, or website modification is performed.
