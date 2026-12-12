@@ -238,3 +238,8 @@
 .inspection-result{display:grid;gap:6px;margin-top:10px;padding:10px;border:1px solid #dfece8;border-radius:8px;background:#f7fbf9}
 .inspection-result strong{font:700 11px Manrope,sans-serif;color:#27745b}
 .inspection-result span{font-size:9px;line-height:1.4;color:#667b84;overflow-wrap:anywhere}
+
+.sitemap-load-button{font-size:10px}
+.sitemap-row{display:grid;gap:4px;padding:9px 0;border-top:1px solid #edf1f3}
+.sitemap-row strong{font-size:10px;color:#405665;overflow-wrap:anywhere}
+.sitemap-row span,.sitemap-row small{font-size:9px;line-height:1.4;color:#82919d;overflow-wrap:anywhere}
